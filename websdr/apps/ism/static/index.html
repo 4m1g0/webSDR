@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>433 MHz Sensors</title>
+<link rel="stylesheet" href="static/ism.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group"><span class="lbl">Preset</span>
+    <select id="preset">
+      <option value="433.92">433.92 MHz (ISM EU)</option>
+      <option value="868.3">868.3 MHz</option>
+      <option value="315">315 MHz (US)</option>
+      <option value="915">915 MHz (US)</option>
+      <option value="custom">Custom</option>
+    </select></div>
+  <div class="group"><span class="lbl">Frequency (MHz)</span>
+    <div class="row"><input id="freq" class="freqin" type="text" value="433.920"><button id="freqSet" class="btn small">Tune</button></div></div>
+  <div class="group"><span class="lbl">Capture</span>
+    <select id="rate">
+      <option value="250000">250 kS/s (direct)</option>
+      <option value="1024000">1.024 MS/s (decimated)</option>
+      <option value="1920000">1.92 MS/s (decimated)</option>
+      <option value="2400000">2.4 MS/s (decimated)</option>
+    </select></div>
+  <div class="group"><span class="lbl">Gain</span>
+    <div class="gainrow"><label class="tl"><input type="checkbox" id="gainAuto" checked> auto</label>
+      <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><span id="gainV" class="num">auto</span></div></div>
+  <div class="group"><span class="lbl">Modulation</span>
+    <div class="seg" id="modSeg"><button data-m="auto" class="on">Auto</button><button data-m="ook">OOK</button><button data-m="fsk">FSK</button></div></div>
+  <div class="group"><span class="lbl">Threshold (dB above noise)</span>
+    <div class="gainrow"><input type="range" id="squelch" min="4" max="24" step="1" value="9"><span id="squelchV" class="num">9</span></div></div>
+  <div class="group"><span class="lbl">&nbsp;</span><button id="clear" class="btn small">Clear</button></div>
+  <div class="conn"><span id="kind" class="tag"></span><span class="dot" id="dot"></span><span id="connTxt">connecting…</span></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+<div class="page">
+  <div class="mainc">
+    <div class="card">
+      <h3>Devices <span class="muted"><select id="modelFilter"><option value="">all models</option></select>
+        <a class="btn small" href="api/devices.json" target="_blank">JSON</a></span></h3>
+      <div id="devices" class="devgrid"><div class="muted">Waiting for sensor readings… (sensors transmit every 10-60 s)</div></div>
+    </div>
+    <div class="card">
+      <h3>Event log <span class="muted"><span id="evCount">0</span> · <a class="btn small" href="api/events.json?format=csv">CSV</a></span></h3>
+      <div class="logwrap"><table class="log" id="log"><thead><tr><th>Time</th><th>Model</th><th>ID</th><th>Channel</th><th>Values</th><th>RSSI</th><th>SNR</th><th>Rep.</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h3>Pulse analyzer <span class="muted" id="anaTitle">pick an unknown signal or an event</span></h3>
+      <div class="ana">
+        <div class="unk"><div class="lbl">Unknown signals <span id="unkCount" class="muted">0</span></div><div id="unkList" class="unklist"></div></div>
+        <div class="anaMain">
+          <div class="row wrap">
+            <button id="btnTry" class="btn small primary" disabled>Try to decode</button>
+            <a id="lnkOok" class="btn small disabled" target="_blank">Pulses .ook</a>
+            <a id="lnkJson" class="btn small disabled" target="_blank">Pulses .json</a>
+            <a id="lnkCu8" class="btn small disabled" target="_blank">IQ .cu8</a>
+            <button id="btnCopy" class="btn small" disabled>Copy bits</button>
+            <span id="anaInfo" class="muted"></span>
+          </div>
+          <div class="lbl">Pulse train (top: <span id="traceKind">envelope</span> with threshold line; bottom: pulses) · wheel = zoom, drag = pan</div>
+          <canvas id="pulseCv" height="190"></canvas>
+          <div class="anaRow">
+            <div><div class="lbl">Width histogram (microseconds)</div><canvas id="histCv" height="150"></canvas></div>
+            <div><div class="lbl">Modulation hypothesis</div><div id="guess" class="guess muted">—</div></div>
+          </div>
+          <div class="lbl">Estimated bits</div>
+          <pre id="bits" class="bits">—</pre>
+          <div id="tryOut" class="tryout"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="side">
+    <div class="card"><h3>Signal</h3>
+      <div class="meterbar"><i id="lvlBar"></i></div>
+      <div class="kv"><span>Level</span><b id="lvl" class="num">—</b><span>Noise</span><b id="noise" class="num">—</b>
+        <span>Bursts/min</span><b id="bpm" class="num">0</b><span>Decoded</span><b id="nDec" class="num">0</b>
+        <span>Unknown</span><b id="nUnk" class="num">0</b><span>Devices</span><b id="nDev" class="num">0</b>
+        <span>Channel</span><b id="chInfo" class="num">—</b></div>
+    </div>
+    <div class="card"><h3>Capture (spectrum)</h3>
+      <div class="spwrap"><canvas id="spec" height="110"></canvas><canvas id="wf" height="150"></canvas></div>
+      <div class="muted" id="specInfo"></div>
+    </div>
+    <div class="card help"><h3>Help</h3>
+      <p>This app works like <b>rtl_433</b>: it detects OOK (envelope) or FSK (discriminator) bursts, measures pulse and gap widths in µs and tries every decoder with a CRC or checksum check.</p>
+      <p><b>RTL-SDR limits</b>: 8 bits, a single channel (~250 kHz). Remotes and sensors that match no protocol appear as <i>unknown signals</i>; the analyzer clusters the widths (short/long), suggests PWM/PPM/Manchester/NRZ and shows the bits.</p>
+      <p>Protocols: Nexus, Prologue, Acurite 609TXC, LaCrosse TX, Fine Offset WH2/WH5/WH25 (FSK), Oregon v2.1, Hideki TS04 and EV1527/PT2262 remotes (only the code is shown; this app <b>never transmits</b>).</p>
+      <p>Many sensors repeat the frame 3-12 times: they are grouped and the number of repetitions is counted.</p>
+    </div>
+  </div>
+</div>
+<script src="static/ism.js"></script>
+</body>
+</html>

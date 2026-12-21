@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FM Radio · WebSDR</title>
+<link rel="stylesheet" href="static/fm.css">
+</head>
+<body>
+<header class="tool">
+  <div class="freqbox">
+    <div id="digits" class="digits" title="Mouse wheel over a digit, or click its upper/lower half"></div>
+    <div class="freqsub">
+      <input id="freqIn" class="freqin" type="text" inputmode="decimal" placeholder="MHz" title="Type a frequency in MHz and press Enter" size="9">
+      <button class="btn small" id="stepDn" title="Step down">−</button>
+      <button class="btn small" id="stepUp" title="Step up">+</button>
+      <select id="step" title="Tuning step">
+        <option value="5000">5 kHz</option><option value="12500">12.5 kHz</option><option value="25000">25 kHz</option>
+        <option value="100000" selected>100 kHz</option><option value="1000000">1 MHz</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="lbl">Mode</div>
+    <div class="seg" id="modes">
+      <button data-mode="wfm">WFM</button><button data-mode="nfm">NFM</button><button data-mode="am">AM</button>
+    </div>
+    <select id="bw" title="Channel bandwidth"></select>
+  </div>
+
+  <div class="group meter">
+    <div class="lbl">Signal <span id="lvl" class="num">—</span> <span id="stereo" class="badge" title="Stereo (19 kHz pilot)">ST</span><span id="rdsDot" class="rdsdot" title="RDS: not locked"></span></div>
+    <div class="smeter" id="smeter"><i id="smeterBar"></i><b id="smeterPk"></b></div>
+    <div class="smticks"><span>S1</span><span>S5</span><span>S9</span><span>+20</span><span>+40</span></div>
+  </div>
+
+  <div class="group rds hidden" id="rdsCard" title="RDS data of the station">
+    <div class="rdstop">
+      <div id="rdsPs" class="rdsps">—</div>
+      <div class="rdsmeta">
+        <span id="rdsPi" class="num" title="PI code (country / area / programme)"></span>
+        <span id="rdsPty" class="rdspty"></span>
+        <span id="rdsTp" class="badge" title="Traffic programme">TP</span>
+        <span id="rdsTa" class="badge" title="Traffic announcement in progress">TA</span>
+        <span id="rdsMs" class="badge" title="Music / speech"></span>
+        <span id="rdsClock" class="muted num"></span>
+      </div>
+    </div>
+    <div class="rdsrt" id="rdsRt"><span id="rdsRtTxt">—</span></div>
+  </div>
+
+  <div class="group audio">
+    <div class="lbl">Audio</div>
+    <div class="row">
+      <button id="audioBtn" class="btn primary">🔊 Enable audio</button>
+      <button id="muteBtn" class="btn hidden" title="Mute (no audio is sent)">🔇</button>
+      <input type="range" id="vol" min="0" max="1" step="0.02" value="0.8" title="Volume">
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="lbl">Squelch <span id="sqv" class="num">off</span></div>
+    <input type="range" id="sq" min="-120" max="-10" step="1" value="-120" title="Mutes the audio below this level">
+  </div>
+
+  <div class="group">
+    <div class="lbl">De-emphasis</div>
+    <select id="deemph"><option value="50">50 µs (Europe)</option><option value="75">75 µs (Americas)</option><option value="0">None</option></select>
+  </div>
+
+  <div class="conn"><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+
+<div id="audioHint" class="banner hidden">The browser blocks sound until you press <b>Enable audio</b>.</div>
+<div id="errBox" class="banner err hidden"></div>
+
+<div class="body">
+  <section class="analyzer" id="analyzer">
+    <div class="specwrap" id="specwrap">
+      <canvas id="spec"></canvas>
+      <div class="hover" id="hover"></div>
+    </div>
+    <canvas id="axis"></canvas>
+    <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas></div>
+    <div class="vfo" id="vfo"><i></i><span class="vfolbl" id="vfoLbl"></span></div>
+    <div class="tools">
+      <label class="tl">dB <input type="number" id="dbLo" value="-110" step="5"> to <input type="number" id="dbHi" value="-20" step="5"></label>
+      <label class="tl"><input type="checkbox" id="dbAuto" checked> auto</label>
+      <label class="tl"><input type="checkbox" id="peak"> peak</label>
+      <button class="btn small" id="wfClear" title="Clear the waterfall">Clear</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h3>Hardware <span id="devTag" class="tag"></span></h3>
+      <div class="hwgrid">
+        <label>Center (MHz)<input id="hwCenter" type="text" inputmode="decimal"></label>
+        <label>Captured bandwidth
+          <select id="hwRate"><option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option><option value="2400000">2.4 MS/s</option></select>
+        </label>
+        <label>Gain
+          <span class="gainrow"><input type="checkbox" id="gainAuto" checked title="Automatic"> <span class="muted">auto</span>
+          <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><b id="gainV" class="num">—</b></span>
+        </label>
+        <label>Correction (ppm)<input id="hwPpm" type="number" step="1" value="0"></label>
+      </div>
+      <button class="btn small" id="hwApply">Apply</button>
+      <div class="muted" id="hwInfo"></div>
+    </section>
+
+    <section class="card">
+      <h3>Bookmarks <button class="btn small" id="bmAdd" title="Save the current tuning">＋ Add</button></h3>
+      <ul id="bmList" class="bm"></ul>
+      <div id="bmEmpty" class="muted">No bookmarks yet. Tune a station and press “Add”.</div>
+    </section>
+
+    <section class="card tips">
+      <h3>Help</h3>
+      <ul>
+        <li><b>Click</b> or drag on the spectrum: tune</li>
+        <li><b>Wheel</b>: fine adjustment (Shift ×10)</li>
+        <li><b>Double click</b>: re-center the spectrum</li>
+        <li><b>← →</b> keys: step up/down</li>
+      </ul>
+    </section>
+  </aside>
+</div>
+
+<script src="static/fm.js"></script>
+</body>
+</html>

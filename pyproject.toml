@@ -1,0 +1,25 @@
+[project]
+name = "web-sdr"
+version = "0.2.0"
+description = "Multi-app web SDR for RTL-SDR: FM listening with spectrum/waterfall and a TETRA decoder"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "aiohttp"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+websdr = "websdr.cli:main"
+tetra-sdr = "tetra_sdr.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["tetra_sdr", "tetra_sdr.web", "websdr", "websdr.apps", "websdr.apps.fm", "websdr.apps.tetra"]
+
+[tool.setuptools.package-data]
+"tetra_sdr.web" = ["static/*"]
+"websdr" = ["static/*"]
+"websdr.apps.fm" = ["static/*"]

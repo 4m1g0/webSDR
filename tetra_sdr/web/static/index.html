@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TETRA · monitor</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">◉</span>
+    <div>
+      <h1>TETRA monitor</h1>
+      <div class="sub" id="carrier">—</div>
+    </div>
+  </div>
+  <div class="net" id="net"></div>
+  <div class="conn">
+    <span class="dot" id="connDot"></span><span id="connText">Connecting…</span>
+    <button id="audioBtn" class="btn primary big">🔊 Enable audio</button>
+    <button id="stopRadio" class="btn small hidden" title="Stop reception and release the dongle">⏹ Stop radio</button>
+  </div>
+</header>
+
+<section id="startPanel" class="startpanel hidden">
+  <div class="startcard">
+    <h2>Start TETRA monitor</h2>
+    <p class="muted">Choose the frequency of the network control channel (or of your handheld in direct mode).</p>
+    <div class="startgrid">
+      <label>Frequency (MHz) <input type="number" id="stFreq" step="0.0125" min="30" max="2000" required></label>
+      <label>Gain (dB) <input type="number" id="stGain" min="0" max="50" placeholder="auto"></label>
+      <label>Correction (ppm) <input type="number" id="stPpm" value="0"></label>
+    </div>
+    <div class="startbtns">
+      <button class="btn primary big" id="stGo">▶ Start</button>
+    </div>
+    <div id="stMsg" class="muted"></div>
+  </div>
+</section>
+
+<div id="audioHint" class="banner hidden">The browser blocks sound until you <b>click anywhere</b> on the page (or press Enable audio).</div>
+
+<main>
+  <section>
+    <h2>Channels <small id="chanCount"></small></h2>
+    <div id="channels" class="channels">
+      <div class="empty">Waiting for voice activity on any channel…</div>
+    </div>
+  </section>
+
+  <div class="cols">
+    <section>
+      <h2>Recent calls</h2>
+      <div class="tablewrap">
+        <table id="calls">
+          <thead><tr><th>Time</th><th>Channel</th><th>Group</th><th>Talker</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section>
+      <h2>Activity</h2>
+      <ul id="feed" class="feed"></ul>
+    </section>
+  </div>
+</main>
+
+<footer class="player" id="player">
+  <div class="pl-info">
+    <div class="pl-title" id="plTitle">Not playing</div>
+    <div class="pl-sub" id="plSub">Pick a channel and press “Listen”</div>
+  </div>
+  <div class="pl-ctl">
+    <button class="btn" id="bBack30" title="Back 30 s">⏪ 30 s</button>
+    <button class="btn" id="bBack10" title="Back 10 s">◀ 10 s</button>
+    <button class="btn" id="bPause" title="Pause / resume">⏸ Pause</button>
+    <button class="btn" id="bLive" title="Jump to live">⏭ Live</button>
+    <button class="btn danger" id="bStop" title="Stop">⏹ Stop</button>
+  </div>
+  <div class="pl-opt">
+    <label class="vol">🔈 <input type="range" id="vol" min="0" max="1" step="0.05" value="0.9"></label>
+    <label class="auto" title="If the current channel goes silent, jump to another one with unheard audio">
+      <input type="checkbox" id="autoOn"> Auto-switch after
+      <input type="number" id="autoSec" min="1" max="120" value="5"> s of silence
+    </label>
+    <button class="btn small" id="bHeard" title="Discard pending audio on all channels">✓ Mark all as heard</button>
+  </div>
+</footer>
+
+<script src="static/app.js"></script>
+</body>
+</html>

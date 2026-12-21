@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebSDR</title>
+<link rel="stylesheet" href="static/shell.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="logo">◉</span><span class="name">WebSDR</span></div>
+  <nav id="apps" class="apps" aria-label="Applications"></nav>
+  <button id="more" class="more" title="All applications" aria-label="All applications">▾</button>
+  <div class="spacer"></div>
+  <button id="device" class="devchip" title="SDR receivers (click for details)">
+    <span class="dot" id="devDot"></span><span id="devText">…</span>
+  </button>
+</header>
+<div id="devpanel" class="panel hidden" role="dialog" aria-label="Receivers"></div>
+<div id="menu" class="menu hidden" role="menu"></div>
+<main id="stage">
+  <div id="frames"></div>
+  <div id="empty" class="empty hidden">No applications available.</div>
+  <div id="offline" class="offline hidden">Connection to the server lost… reconnecting.</div>
+</main>
+<script src="static/shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+/* WsdrMap: canvas slippy map (see map.js). Dark theme, no dependencies. */
+.wsdr-map{position:relative;overflow:hidden;background:#0b0f14;border:1px solid #2a3441;border-radius:10px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;min-height:120px}
+.wsdr-map.dragging{cursor:grabbing}
+.wsdr-map canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.wsdr-map .wm-tiles{filter:invert(1) hue-rotate(180deg) brightness(.78) contrast(.9) saturate(.55)}
+.wsdr-map .wm-zoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;z-index:2}
+.wsdr-map .wm-zoom button{width:30px;height:30px;border-radius:8px;border:1px solid #2a3441;background:#171d25ee;color:#e6ebf2;font:600 18px/1 system-ui,sans-serif;cursor:pointer;padding:0}
+.wsdr-map .wm-zoom button:hover{border-color:#4cc2ff;background:#243040}
+.wsdr-map .wm-attr{position:absolute;right:6px;bottom:4px;font:10px system-ui,sans-serif;color:#8b97a8;background:#0b0f14aa;padding:1px 5px;border-radius:4px;pointer-events:none;z-index:2}
+.wsdr-map .wm-info{position:absolute;left:8px;bottom:4px;font:11px ui-monospace,Consolas,monospace;color:#8b97a8;background:#0b0f14aa;padding:1px 6px;border-radius:4px;pointer-events:none;z-index:2}

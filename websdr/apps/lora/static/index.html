@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoRa · WebSDR</title>
+<link rel="stylesheet" href="static/lora.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Channel</div>
+    <div class="row">
+      <select id="preset" title="Common channels"></select>
+      <input id="freqIn" class="freqin" type="text" inputmode="decimal" size="9" title="Channel frequency in MHz (Enter to apply)">
+      <span class="muted">MHz</span>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Bandwidth</div>
+    <div class="seg" id="bwSeg"><button data-bw="125000">125</button><button data-bw="250000">250</button><button data-bw="500000">500</button></div>
+  </div>
+  <div class="group">
+    <div class="lbl">SF</div>
+    <select id="sfSel"><option value="auto">Auto</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select>
+  </div>
+  <div class="group">
+    <div class="lbl">Sync word</div>
+    <div class="row"><input id="syncIn" type="text" size="5" placeholder="auto" title="Hex (0x34 public LoRaWAN, 0x12 private, 0x2B Meshtastic). Empty = any"></div>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="gainrow"><input type="checkbox" id="gainAuto" checked title="Automatic"> <span class="muted">auto</span>
+    <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><b id="gainV" class="num">—</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">Activity</div>
+    <div class="meterbar"><i id="actBar"></i></div>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="errBox" class="banner err hidden"></div>
+
+<div class="page">
+<main class="mainc">
+  <section class="analyzer" id="analyzer">
+    <div class="specwrap" id="specwrap"><canvas id="spec"></canvas><div class="hover" id="hover"></div></div>
+    <canvas id="axis"></canvas>
+    <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas></div>
+    <div class="chbox" id="chbox"><i></i></div>
+    <div class="tools">
+      <label class="tl">dB <input type="number" id="dbLo" value="-110" step="5"> to <input type="number" id="dbHi" value="-20" step="5"></label>
+      <label class="tl"><input type="checkbox" id="dbAuto" checked> auto</label>
+      <button class="btn small" id="wfClear">Clear</button>
+    </div>
+  </section>
+
+  <div class="views">
+    <section class="card pane">
+      <h3>Channel waterfall <span class="muted" id="chInfo"></span></h3>
+      <div class="canvbox"><canvas id="cwf"></canvas><div class="cscale"><span id="cLo"></span><span>0</span><span id="cHi"></span></div></div>
+    </section>
+    <section class="card pane">
+      <h3>Symbols <span class="muted" id="dInfo">waiting for SF…</span></h3>
+      <div class="canvbox"><canvas id="dwf"></canvas></div>
+      <div class="symrow">
+        <div class="canvbox"><canvas id="symplot"></canvas><div class="cap">Packet: value of each symbol</div></div>
+        <div class="canvbox"><canvas id="hist"></canvas><div class="cap">Histogram</div></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" id="chirpCard">
+    <h3>Chirps <span class="muted" id="kInfo">select a packet or enable «Live»</span></h3>
+    <div class="krow">
+      <div class="seg" id="kMode"><button data-m="packet" class="on">Packet</button><button data-m="live">Live</button></div>
+      <label class="tl">Resolution <select id="kRes"><option value="low">low</option><option value="med" selected>medium</option><option value="high">high</option></select></label>
+      <label class="tl"><input type="checkbox" id="kDechirp"> Dechirp</label>
+      <span class="sep"></span>
+      <label class="tl"><input type="checkbox" id="kGrid" checked> Symbols</label>
+      <label class="tl"><input type="checkbox" id="kBands" checked> Phases</label>
+      <label class="tl"><input type="checkbox" id="kVals" checked> Values</label>
+      <label class="tl"><input type="checkbox" id="kIdeal" checked> Ideal chirp</label>
+      <span class="sep"></span>
+      <button class="btn small" id="kZoomIn" title="Zoom in on time">＋</button><button class="btn small" id="kZoomOut" title="Zoom out">－</button><button class="btn small" id="kZoomReset">All</button>
+      <button class="btn small" id="kPng">Download PNG</button>
+    </div>
+    <div class="canvbox kbox"><canvas id="kcv"></canvas><div class="ktip hidden" id="kTip"></div></div>
+    <details class="khelp"><summary>What am I looking at?</summary>
+      <p>A LoRa chirp is a signal whose frequency rises (or falls) linearly across the whole bandwidth in one symbol time (2<sup>SF</sup>/BW). This is the spectrogram of the real IQ signal of the channel: the horizontal axis is time, the vertical one is frequency (relative to the channel centre) and the colour is power.</p>
+      <p>First comes the <b>preamble</b> (identical up-chirps), then two <b>sync word</b> symbols, then the <b>SFD</b> (2.25 down-chirps that mark the start of the data) and finally the <b>header</b> and the <b>payload</b>. In the data, a symbol's value is how far the chirp's starting point is shifted from the start of the band: the chirp «wraps around» when it reaches the upper edge (hence the cut diagonals).</p>
+      <p><b>Dechirp</b>: the signal is multiplied by the conjugate base chirp. Each diagonal becomes a constant tone whose frequency is the symbol value; this is what the receiver's FFT sees, and that is why a single peak is enough to recover the symbol. The thin white line is the ideal chirp rebuilt from the decoded symbols (plus the CFO): if it matches the measurement, the demodulation is correct.</p>
+      <p>Mouse wheel: zoom in time; drag: pan; hover to see time, frequency and symbol.</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h3>Packets <span><span class="muted" id="pkCount">0</span>
+      <a class="btn small" href="api/packets?format=csv" id="csvLink" download>CSV</a>
+      <button class="btn small" id="pkClear">Clear</button></span></h3>
+    <div class="tablewrap">
+      <table id="pkTable"><thead><tr><th>Time</th><th>Freq (MHz)</th><th>BW</th><th>SF</th><th>SNR</th><th>RSSI</th><th>CFO</th><th>Airtime</th><th>Len</th><th>CRC</th><th>Content</th></tr></thead>
+      <tbody id="pkBody"></tbody></table>
+      <div id="pkEmpty" class="muted pad">No packets yet. Pick a channel with activity (in demo mode: 868.1 / 868.3 / 868.5 MHz).</div>
+    </div>
+  </section>
+</main>
+
+<aside class="side">
+  <section class="card">
+    <h3>SF detector <span class="muted" id="bestSf">—</span></h3>
+    <div id="sfBars" class="sfbars"></div>
+    <div class="kv"><span>Confidence</span><b id="sfConf" class="num">—</b><span>Estimated CFO</span><b id="cfo" class="num">—</b><span>Noise</span><b id="noise" class="num">—</b></div>
+    <div class="row" style="margin-top:8px"><button class="btn small" id="probeBtn" title="Runs detection at 125, 250 and 500 kHz on the last captured second">Probe bandwidths</button><span class="muted" id="probeMsg"></span></div>
+    <div id="probeOut" class="probe"></div>
+  </section>
+
+  <section class="card">
+    <h3>Tools</h3>
+    <div class="lbl">Record IQ (cu8)</div>
+    <div class="row"><input type="number" id="recSec" value="5" min="1" max="20" style="width:60px"> <span class="muted">s</span>
+      <button class="btn small" id="recBtn">Record</button><span class="muted" id="recMsg"></span></div>
+    <div id="recList" class="reclist"></div>
+    <div class="lbl" style="margin-top:12px">Airtime calculator</div>
+    <div class="calc">
+      <label>SF<select id="aSf"><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
+      <label>BW<select id="aBw"><option value="125000">125</option><option value="250000">250</option><option value="500000">500</option></select></label>
+      <label>Payload (B)<input type="number" id="aLen" value="20" min="0" max="255"></label>
+      <label>CR<select id="aCr"><option value="1">4/5</option><option value="2">4/6</option><option value="3">4/7</option><option value="4">4/8</option></select></label>
+      <label>Preamble<input type="number" id="aPre" value="8" min="6" max="65535"></label>
+      <label>Options<span class="muted"><input type="checkbox" id="aCrc" checked> CRC <input type="checkbox" id="aHdr" checked> hdr</span></label>
+    </div>
+    <div class="kv"><span>Airtime</span><b id="aOut" class="num">—</b><span>Bit rate</span><b id="aRate" class="num">—</b></div>
+    <div class="lbl" style="margin-top:12px">Occupancy (last minute)</div>
+    <div class="kv"><span>Duty cycle</span><b id="duty" class="num">—</b><span>Packets/min</span><b id="rate" class="num">—</b></div>
+    <div class="meterbar" title="Typical EU868 limit: 1 %"><i id="dutyBar"></i><b class="lim"></b></div>
+    <div id="occ" class="occ"></div>
+  </section>
+
+  <section class="card">
+    <h3>Hardware</h3>
+    <div class="hwgrid">
+      <label>Center (MHz)<input id="hwCenter" type="text" inputmode="decimal"></label>
+      <label>Captured bandwidth
+        <select id="hwRate"><option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option><option value="2400000">2.4 MS/s</option></select>
+      </label>
+      <label>Correction (ppm)<input id="hwPpm" type="number" step="1" value="0"></label>
+      <label>&nbsp;<button class="btn small" id="hwApply">Apply</button></label>
+    </div>
+  </section>
+
+  <section class="card tips">
+    <h3>Help</h3>
+    <ul>
+      <li>The RTL-SDR captures at most 2.4 MS/s with 8 bits: <b>one channel</b> (125, 250 or 500 kHz) is analysed inside the captured spectrum, oversampled ×2.</li>
+      <li><b>Automatic SF</b>: every window of 2<sup>SF</sup> samples is dechirped with an inverse chirp for each candidate SF. Only with the correct SF do the preamble chirps give a stable peak (high peak-to-mean ratio). The bars show that score.</li>
+      <li>The packet starts with 2.25 down-chirp symbols; the offset between the up and down peaks gives the CFO and the timing.</li>
+      <li><b>Channel waterfall</b>: chirps show up as diagonals. <b>Symbols</b>: each column is a symbol; the bright pixel is its value.</li>
+      <li>Click or drag on the spectrum to move the channel. Click a packet for details, symbols and spectra.</li>
+      <li>PHY decoding (header, CRC, LoRaWAN) is indicative only; the MIC is not checked and nothing is decrypted.</li>
+    </ul>
+  </section>
+</aside>
+</div>
+
+<div id="drawer" class="drawer hidden">
+  <div class="dhead"><b id="dTitle">Packet</b><span><button class="btn small" id="dCsv">Copy CSV</button> <button class="btn small" id="dJson">Copy JSON</button> <button class="btn small" id="dClose">✕</button></span></div>
+  <div class="dbody" id="dBody"></div>
+</div>
+<script src="static/lora.js"></script>
+<script src="static/chirps.js"></script>
+</body>
+</html>

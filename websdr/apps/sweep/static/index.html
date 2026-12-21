@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyzer · WebSDR</title>
+<link rel="stylesheet" href="static/sweep.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Band</div>
+    <select id="preset" title="Common bands"></select>
+  </div>
+  <div class="group">
+    <div class="lbl">Range (MHz)</div>
+    <div class="row">
+      <input id="fStart" class="freqin" type="text" inputmode="decimal" size="8" title="Start in MHz (Enter to apply)">
+      <span class="muted">to</span>
+      <input id="fStop" class="freqin" type="text" inputmode="decimal" size="8" title="Stop in MHz (Enter to apply)">
+      <button class="btn small" id="apply">Apply</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Resolution</div>
+    <select id="binSel" title="Requested bin width; the actual one is sample_rate / FFT">
+      <option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000">1 kHz</option>
+      <option value="2000">2 kHz</option><option value="5000" selected>5 kHz</option><option value="10000">10 kHz</option>
+      <option value="25000">25 kHz</option><option value="50000">50 kHz</option><option value="100000">100 kHz</option>
+    </select>
+  </div>
+  <div class="group">
+    <div class="lbl">Sample rate</div>
+    <select id="rateSel" title="Sample rate: sets the usable width per step (~75 %)">
+      <option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option>
+      <option value="2048000">2.048 MS/s</option><option value="2400000" selected>2.4 MS/s</option><option value="2560000">2.56 MS/s</option>
+    </select>
+  </div>
+  <div class="group">
+    <div class="lbl">Dwell / Settle (ms)</div>
+    <div class="row">
+      <input id="dwell" type="number" min="0" max="2000" step="1" value="5" title="Minimum integration time per step">
+      <input id="settle" type="number" min="0" max="1000" step="1" value="15" title="Samples discarded after each retune">
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Order</div>
+    <select id="orderSel" title="Step order"><option value="linear">Linear</option><option value="reverse">Reverse</option><option value="interleave">Interleaved</option></select>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="gainrow"><input type="checkbox" id="gainAuto" checked title="Automatic"> <span class="muted">auto</span>
+    <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><b id="gainV" class="num">—</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">Threshold</div>
+    <span class="gainrow"><input type="range" id="thr" min="3" max="25" step="0.5" value="8"><b id="thrV" class="num">8 dB</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">&nbsp;</div>
+    <div class="row"><button class="btn primary" id="runBtn">Pause</button><button class="btn" id="resetBtn" title="Resets the noise floor, signals and traces">Reset</button></div>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="errBox" class="banner err hidden"></div>
+
+<div class="page">
+<main class="mainc">
+  <div class="speedbar">
+    <b id="speed" class="num">—</b><span class="muted" id="speedInfo"></span>
+    <div class="progress"><i id="prog"></i></div>
+    <span class="muted" id="learnTag"></span>
+  </div>
+  <section class="card rxbar" id="rxbar">
+    <div class="rxtop">
+      <span class="badge mode" id="modeBadge">—</span><span id="modeText" class="muted"></span>
+      <span class="grow"></span>
+      <b id="speedup" class="num"></b><span class="muted" id="speedupInfo"></span>
+    </div>
+    <div id="rxStrip" class="rxstrip"></div>
+    <div class="rxopts">
+      <label class="tl" title="Sweep with every receiver that is not in use by other applications"><input type="checkbox" id="useAll" checked> Use all free receivers</label>
+      <label class="tl">Mode <select id="modeSel" title="Auto: continuous if the range fits the available receivers, otherwise sweep"><option value="auto">Auto</option><option value="sweep">Sweep</option><option value="live">Continuous</option></select></label>
+      <label class="tl">Max <input type="number" id="maxDev" min="0" max="16" value="0" title="0 = all"></label>
+      <button class="btn small" id="calBtn" title="Measures the level difference between receivers now">Calibrate now</button>
+      <span class="muted" id="freeInfo"></span>
+    </div>
+    <table id="calTable" class="hidden"><thead><tr><th>Receiver</th><th>Range</th><th>State</th><th>Auto offset</th><th>Manual offset (dB)</th><th>Δ ppm</th><th>ms/step</th></tr></thead><tbody id="calBody"></tbody></table>
+  </section>
+  <section class="analyzer" id="analyzer">
+    <div class="specwrap" id="specwrap"><canvas id="spec"></canvas><div class="hover" id="hover"></div>
+      <div class="tools">
+        <label class="tl"><input type="checkbox" id="trLive" checked> Live</label>
+        <label class="tl"><input type="checkbox" id="trAvg" checked> Average</label>
+        <label class="tl"><input type="checkbox" id="trPeak" checked> Peak</label>
+        <button class="btn small" id="peakClear" title="Clear the peak">⌫</button>
+        <label class="tl">dB <input type="number" id="dbLo" value="-110" step="5"> to <input type="number" id="dbHi" value="-20" step="5"></label>
+        <label class="tl"><input type="checkbox" id="dbAuto" checked> auto</label>
+      </div>
+    </div>
+    <canvas id="rx" title="Which receiver measured each part of the range in the last sweep"></canvas>
+    <canvas id="heat" title="Activity: % of sweeps in which each bin exceeded the threshold"></canvas>
+    <canvas id="axis"></canvas>
+    <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas>
+      <div class="tools wftools">
+        <label class="tl">History <select id="histSel"><option>100</option><option selected>200</option><option>400</option><option>800</option></select></label>
+        <button class="btn small" id="zoomFull">Full view</button>
+        <button class="btn small" id="zoomUse" title="Sweep only the visible part">Sweep this view</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="selbar card" id="selbar">
+    <span class="muted">Selection</span> <b id="selF" class="num freqsel">—</b>
+    <span class="muted" id="selInfo">Click the spectrum, a signal or a table row.</span>
+    <span class="grow"></span>
+    <button class="btn" id="followBtn" disabled title="A free receiver tunes here and plays the audio while the sweep continues">Listen here</button>
+    <span id="openOpts" class="openopts"><span class="muted">no selection</span></span>
+    <button class="btn" id="centerBtn" disabled title="Center the view on the selection and zoom in">Zoom in</button>
+  </section>
+
+  <section class="card follow hidden" id="followCard">
+    <h3>Side listening <span><label class="tl"><input type="checkbox" id="autoFollow"> follow the strongest new signal</label></span></h3>
+    <div class="followrow">
+      <b id="fwFreq" class="num freqsel">—</b>
+      <select id="fwMode" title="Demodulation mode (default: WFM if bandwidth ≥100 kHz, AM in the airband, NFM otherwise)"><option value="wfm">WFM</option><option value="nfm">NFM</option><option value="am">AM</option></select>
+      <div class="lvl" title="Channel level"><i id="fwLvl"></i><u id="fwSq"></u></div><span class="muted num" id="fwDb">—</span>
+      <label class="tl">Squelch <input type="range" id="fwSqSl" min="-80" max="-5" step="1" value="-60"><b class="num" id="fwSqV">open</b></label>
+      <label class="tl"><input type="checkbox" id="fwSqOn"> on</label>
+      <label class="tl">Vol <input type="range" id="fwVol" min="0" max="1" step="0.01" value="0.8"></label>
+      <button class="btn small" id="fwAudio">Enable audio</button>
+      <button class="btn small" id="fwStop">Stop</button>
+      <span class="muted" id="fwInfo"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Activity <span><span class="muted" id="sigCount">0 signals</span>
+      <label class="tl"><input type="checkbox" id="onlyActive"> active only</label>
+      <select id="sortSel"><option value="seen">Last seen</option><option value="power">Power</option><option value="freq">Frequency</option><option value="duty">Activity</option></select>
+      <label class="tl"><input type="checkbox" id="beep"> 🔔</label>
+      <span class="badge hidden" id="newBadge">0 new</span>
+      <a class="btn small" href="api/signals.csv" download>Signals CSV</a>
+      <a class="btn small" href="api/export.csv" download>Sweep CSV</a></span></h3>
+    <div class="tablewrap">
+      <table id="sigTable"><thead><tr><th>Frequency (MHz)</th><th>Likely</th><th>Width</th><th>Peak</th><th>SNR</th><th>Activity</th><th>Hits</th><th>Seen</th><th>First</th><th></th></tr></thead>
+      <tbody id="sigBody"></tbody></table>
+      <div id="sigEmpty" class="muted pad">No signals yet: the noise floor is learned during the first sweeps.</div>
+    </div>
+  </section>
+
+  <details class="card help">
+    <summary>Physical limits and how to read this</summary>
+    <ul>
+      <li><b>Width per step.</b> At 2.4 MS/s the dongle sees 2.4 MHz, but the edges roll off because of the filter: only ~75 % (≈1.8 MHz) is used. A 100 MHz range is ~55 steps; the whole tuner (24–1766 MHz) is almost a thousand.</li>
+      <li><b>Speed.</b> «Retune + settle» dominates, not the computation: time per step ≈ settle + dwell (+ processing). With 15 ms of settle each step costs ~20 ms, i.e. ~50 steps/s. Lowering settle speeds things up but may mix in the previous frequency (residual samples from the previous step).</li>
+      <li><b>Resolution.</b> The actual bin is sample rate / FFT (a power of 2), so it can be smaller than requested. More resolution = larger FFT = more samples per step; above ~400,000 bins the bin size is raised automatically.</li>
+      <li><b>Dynamic range.</b> The ADC is 8-bit: about 40–50 dB of useful instantaneous range. A very strong signal (FM, TV) produces spurs, images and saturation that show up as false «signals» on other frequencies; lower the gain if there are many.</li>
+      <li><b>DC spike.</b> The centre of each step has a local-oscillator spike; it is removed by interpolating 3 bins, so a signal exactly at the centre of a step is hidden (change the range or the sample rate to move it).</li>
+      <li><b>Activity.</b> A bin is active if it exceeds the noise floor + threshold. The floor is a low percentile per bin that is learned slowly; the first two sweeps are learning sweeps. Signals that appear and disappear between passes of a slow sweep are missed: the «% activity» is the fraction of sweeps in which the signal was seen, not real on-air time.</li>
+      <li><b>Multiple receivers.</b> With more than one free dongle the sweep is split into contiguous chunks (each receiver has its own thread and reader) and the time drops by almost 1/N. If another application asks for a receiver, the analyzer hands it over immediately and carries on with the rest; when one is free again it takes it back at the end of the sweep. Dongles do not have the same gain: a common segment is measured and each one's level is corrected (it can be set by hand); the ppm difference is only reported. Receivers share serial number and USB order, and may change index when reconnected.</li>
+      <li><b>Continuous mode.</b> If the range fits the sum of the receivers (2 × ~1.8 MHz ≈ 3.6 MHz) nothing is swept: each receiver tunes once to a contiguous chunk and the spectrum refreshes ≥15 times per second without gaps, so short bursts are not missed. Activity and the heat map count per line. At the centre of each chunk there is an interpolated DC spike (a signal exactly there is hidden).</li>
+      <li><b>Side listening.</b> With an extra free receiver, «Listen here» (or following the strongest new signal) tunes it and demodulates the audio while the sweep continues at full speed; if the receiver is needed elsewhere, listening stops by itself. With a single receiver there is no simultaneous listening.</li>
+      <li><b>Mouse.</b> Wheel = zoom, drag = pan, click = select frequency, double click = full view.</li>
+    </ul>
+  </details>
+</main>
+</div>
+<script src="static/sweep.js"></script>
+</body>
+</html>

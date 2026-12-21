@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADS-B · WebSDR</title>
+<link rel="stylesheet" href="../static/map.css">
+<link rel="stylesheet" href="static/adsb.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Receiver position</div>
+    <div class="row">
+      <input id="homeLat" type="text" inputmode="decimal" size="9" placeholder="lat">
+      <input id="homeLon" type="text" inputmode="decimal" size="9" placeholder="lon">
+      <button class="btn small" id="homeSet" title="Apply the typed position">Set</button>
+      <button class="btn small" id="homeGeo" title="Use the browser geolocation">Use my location</button>
+      <button class="btn small" id="homeClear" title="No position (global CPR only)">Clear</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="gainrow"><input type="checkbox" id="gainAuto" title="Automatic"> <span class="muted">auto</span>
+      <input type="range" id="gain" min="0" max="49.6" step="0.1" value="40"><b id="gainV" class="num">40 dB</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">ppm</div>
+    <input id="ppm" type="number" value="0" step="1" min="-200" max="200" style="width:64px">
+  </div>
+  <div class="group">
+    <div class="lbl">CRC correction</div>
+    <select id="fix" title="Error repair in DF17/18">
+      <option value="0">None</option><option value="1" selected>1 bit</option><option value="2">2 bits (weak)</option>
+    </select>
+  </div>
+  <div class="group">
+    <div class="lbl">Trails</div>
+    <select id="trails"><option value="0">No trail</option><option value="30">30 pts</option><option value="60" selected>60 pts</option><option value="200">200 pts</option></select>
+  </div>
+  <div class="group">
+    <div class="lbl">Map</div>
+    <label class="tl"><input type="checkbox" id="tilesOn" checked> OSM tiles</label>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="errBox" class="banner err hidden"></div>
+<div id="emBox" class="banner emerg hidden"></div>
+
+<div class="statsbar" id="statsBar">
+  <div><b id="stMsg">0</b><span>msg/s</span></div>
+  <div><b id="stAc">0</b><span>aircraft</span></div>
+  <div><b id="stPos">0</b><span>with position</span></div>
+  <div><b id="stPpm">0</b><span>positions/min</span></div>
+  <div><b id="stRange">—</b><span>max range</span></div>
+  <div><b id="stCorr">0</b><span>CRC repaired</span></div>
+  <div><b id="stGood">0</b><span>frames OK</span></div>
+  <div><b id="stBad">0</b><span>false preambles</span></div>
+  <div><b id="stCpu">—</b><span>demod CPU</span></div>
+  <div><b id="stNoise">—</b><span>noise dBFS</span></div>
+</div>
+
+<div class="page">
+  <section class="mapcol">
+    <div id="map" class="mapbox"></div>
+    <div class="maplegend"><span>Altitude:</span><i style="background:#ff6b6b"></i>0<i style="background:#ffb84d"></i>5k<i style="background:#e8e84a"></i>15k<i style="background:#3ddc97"></i>25k<i style="background:#4cc2ff"></i>35k<i style="background:#b388ff"></i>45k ft
+      <span class="muted">· grey = no altitude · faded = no signal &gt; 15 s</span></div>
+  </section>
+  <aside class="side">
+    <section class="card" id="selCard">
+      <h3>Selected aircraft <button class="btn small hidden" id="selClose">×</button></h3>
+      <div id="selEmpty" class="muted">Click an aircraft on the map or in the table.</div>
+      <div id="selBody" class="hidden">
+        <div class="selhead"><b id="sCall">—</b><span id="sHex" class="muted"></span><span id="sSq" class="badge"></span></div>
+        <div class="kv" id="selKv"></div>
+        <div class="lbl" style="margin-top:8px">Altitude (ft)</div>
+        <canvas id="altSpark" width="300" height="56"></canvas>
+      </div>
+    </section>
+    <section class="card">
+      <h3>Range by bearing <span class="muted" id="rangeInfo">set your position</span></h3>
+      <canvas id="polar" width="300" height="300"></canvas>
+    </section>
+    <section class="card">
+      <h3>Frames by DF <span class="muted">message types</span></h3>
+      <div id="dfBars" class="dfbars"></div>
+      <label class="tl" style="margin-top:6px"><input type="checkbox" id="rawOn"> show raw messages</label>
+      <pre id="rawLog" class="rawlog hidden"></pre>
+    </section>
+  </aside>
+</div>
+
+<section class="card tablecard">
+  <h3>Aircraft
+    <span class="tfilters">
+      <input id="q" type="text" placeholder="search callsign / ICAO" size="22">
+      <label class="tl">alt ≥ <input type="number" id="altMin" step="1000" style="width:70px"> ≤ <input type="number" id="altMax" step="1000" style="width:70px"> ft</label>
+      <label class="tl"><input type="checkbox" id="onlyPos"> only with position</label>
+      <a class="btn small" href="api/aircraft.csv" download>CSV</a>
+      <a class="btn small" href="api/aircraft.json" target="_blank">JSON</a>
+      <button class="btn small" id="clearBtn">Clear list</button>
+    </span>
+  </h3>
+  <div class="tablewrap">
+    <table id="acTable"><thead><tr>
+      <th data-k="flight">Callsign</th><th data-k="hex">ICAO</th><th data-k="squawk">Squawk</th><th data-k="alt_baro">Alt (ft)</th>
+      <th data-k="gs">Speed (kt)</th><th data-k="track">Track</th><th data-k="baro_rate">V/S (ft/min)</th><th data-k="distance_km">Dist (km)</th>
+      <th data-k="bearing">Bearing</th><th data-k="rssi">RSSI</th><th data-k="messages">Msgs</th><th data-k="seen">Seen</th></tr></thead>
+    <tbody id="acBody"></tbody></table>
+    <div id="acEmpty" class="muted pad">Waiting for aircraft… (in demo mode they appear within a few seconds)</div>
+  </div>
+</section>
+
+<section class="card help">
+  <h3>Help</h3>
+  <p>ADS-B is the signal aircraft broadcast at 1090 MHz (Mode S, PPM modulation at 1 Mbit/s, 56- or 112-bit frames with a 24-bit CRC).
+  This app captures at <b>2.0 MS/s</b> (one microsecond = exactly 2 samples), detects the 8 µs preamble, decodes the bits and checks the CRC.
+  Positions arrive in CPR format: an even/odd message pair (&lt; 10 s apart) is needed for a global position; with your position set, local decoding is also accepted.</p>
+  <p>With a 1090 MHz antenna (or a 6.9 cm piece of wire as a monopole) you can see aircraft tens or hundreds of km away in line of sight. Manual gain (~40 dB) usually works better than automatic.
+  The polar chart shows the maximum distance seen in each direction: useful for comparing antennas and locations. Red alerts are emergency squawks (7500 hijack, 7600 radio failure, 7700 emergency).
+  Limits: 8-bit RTL-SDR; ~10 % of the sampling phases at 2 MS/s decode badly (messages are repeated several times per second); the origin of the data is not verified (do not use this for anything critical).</p>
+</section>
+<script src="../static/map.js"></script>
+<script src="static/adsb.js"></script>
+</body>
+</html>

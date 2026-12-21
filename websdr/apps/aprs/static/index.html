@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APRS · WebSDR</title>
+<link rel="stylesheet" href="../static/map.css">
+<link rel="stylesheet" href="static/aprs.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Channel</div>
+    <div class="row">
+      <select id="preset" title="Common APRS frequencies"></select>
+      <input id="freqIn" class="freqin" type="text" inputmode="decimal" size="9" title="Frequency in MHz (Enter to apply)">
+      <span class="muted">MHz</span>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Width</div>
+    <select id="bwSel" title="Channel filter width"><option value="12500">12.5 kHz</option><option value="16000">16 kHz</option><option value="25000">25 kHz</option></select>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="gainrow"><input type="checkbox" id="gainAuto" checked title="Automatic"> <span class="muted">auto</span>
+    <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><b id="gainV" class="num">—</b></span>
+  </div>
+  <div class="group meter">
+    <div class="lbl">Signal <span class="rdsdot" id="carDot" title="Carrier detected"></span></div>
+    <div class="smeter"><i id="sigBar"></i></div>
+    <div class="muted"><span id="sigTxt" class="num">— dBFS</span> · noise <span id="noiseTxt" class="num">—</span> · AFC <span id="afcTxt" class="num">0</span> Hz</div>
+  </div>
+  <div class="group meter">
+    <div class="lbl">Modem audio</div>
+    <div class="smeter"><i id="audBar"></i></div>
+    <div class="row"><button class="btn small" id="audioBtn" title="Listen to the 1200/2200 Hz tones">🔈 Listen</button><input type="range" id="vol" min="0" max="1" step="0.01" value="0.6" title="Volume"></div>
+  </div>
+  <div class="group">
+    <div class="lbl">Packets</div>
+    <div class="stats"><b id="stDec" class="num">0</b> OK · <b id="stFail" class="num">0</b> bad · <b id="stRate" class="num">0</b>/min</div>
+    <div class="muted" id="stVar" title="Decodes per demodulator variant">—</div>
+  </div>
+  <div class="group">
+    <div class="lbl">My position</div>
+    <div class="row">
+      <input id="homeLat" type="text" size="8" placeholder="lat" inputmode="decimal">
+      <input id="homeLon" type="text" size="8" placeholder="lon" inputmode="decimal">
+      <button class="btn small" id="homeGeo" title="Use the browser location">Use my location</button>
+      <button class="btn small" id="homeClr" title="Clear the position">✕</button>
+    </div>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<main class="grid">
+  <section class="left">
+    <div class="mapwrap"><div id="map"></div><div id="mapMsg" class="mapmsg hidden"></div>
+      <div class="maptools">
+        <label><input type="checkbox" id="optTiles" checked> Base map</label>
+        <label><input type="checkbox" id="optTracks" checked> Tracks</label>
+        <label><input type="checkbox" id="optLabels" checked> Labels</label>
+        <button class="btn small" id="fitBtn">Fit</button>
+      </div>
+    </div>
+    <div class="bottom">
+      <div class="logbox">
+        <div class="logbar">
+          <div class="chips" id="chips"></div>
+          <input id="logFilter" type="text" placeholder="filter…" size="12">
+          <label class="muted"><input type="checkbox" id="logPause"> pause</label>
+          <a class="btn small" href="api/packets.json?format=csv" download>CSV</a>
+          <button class="btn small" id="clearBtn" title="Clear packets, stations and messages">Clear</button>
+        </div>
+        <div id="log" class="log"></div>
+      </div>
+      <div class="specbox">
+        <div class="lbl">Audio spectrum (1200 / 2200 Hz tones)</div>
+        <div class="specwrap"><canvas id="spec"></canvas><span class="tone" style="bottom:30%">1200</span><span class="tone" style="bottom:55%">2200</span></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="tabs" id="tabs">
+      <button data-tab="stations" class="on">Stations <span id="nSt" class="badge">0</span></button>
+      <button data-tab="messages">Messages <span id="nMsg" class="badge">0</span></button>
+      <button data-tab="wx">Weather <span id="nWx" class="badge">0</span></button>
+      <button data-tab="detail">Detail</button>
+      <button data-tab="help">Help</button>
+    </div>
+    <div class="pane" id="pane-stations">
+      <div class="row pad"><input id="stFilter" type="text" placeholder="search callsign or text…" style="flex:1">
+        <a class="btn small" href="api/stations.json?format=csv" download>CSV</a>
+        <a class="btn small" href="api/stations.kml" download>KML</a></div>
+      <div class="tablewrap"><table id="stTable"><thead><tr>
+        <th data-k="call">Callsign</th><th data-k="symbol">Sym.</th><th data-k="last_heard">Heard</th><th data-k="packets">Pkts</th>
+        <th data-k="distance_km">Dist.</th><th data-k="speed_kmh">km/h</th><th data-k="type">Last</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="pane hidden" id="pane-messages"><div id="msgList" class="pad"></div></div>
+    <div class="pane hidden" id="pane-wx"><div id="wxList" class="pad wxgrid"></div></div>
+    <div class="pane hidden" id="pane-detail"><div id="detail" class="pad"><div class="muted">Select a station on the map, in the table or in the log.</div></div></div>
+    <div class="pane hidden" id="pane-help"><div class="pad help">
+      <h3>APRS in a nutshell</h3>
+      <p>APRS (Automatic Packet Reporting System) broadcasts positions, messages, weather and status from amateur radio stations as 1200-baud AX.25 frames (Bell 202 modem: <b>1200 Hz</b> = 1, <b>2200 Hz</b> = 0, narrow-band FM) on <b>144.800 MHz</b> in Europe, 144.390 in North America and 145.825 for the ISS.</p>
+      <h3>Receive chain</h3>
+      <p>Dongle IQ (1.024 MS/s) → mixer and 12.5 kHz channel filter → FM demodulator → 48 kHz audio → 4 parallel AFSK demodulators (1200/2200 Hz correlators with different high-tone gain, as in Dire Wolf) → clock recovery (PLL) → NRZI → HDLC (0x7E flags, bit-stuffing) → CRC-16 check → AX.25 → APRS (normal/compressed/Mic-E position, objects, messages, weather, telemetry…).</p>
+      <h3>Tips</h3>
+      <ul>
+        <li>A 2 m antenna (λ/4 or similar) and medium manual gain; at maximum gain, commercial FM intermodulation can swamp the channel.</li>
+        <li>Press "Listen" to hear the modem: packets sound like a chirp of alternating tones after a preamble whistle.</li>
+        <li>Set your position to see distances and range circles (25/50/100 km).</li>
+        <li>The base map needs Internet (OpenStreetMap); without it a grid is drawn and everything keeps working.</li>
+        <li>"Bad" counts frames with an incorrect CRC or invalid addresses (noise, collisions, weak signals).</li>
+      </ul>
+      <h3>Limits</h3>
+      <p>One frequency at a time (one channel per dongle); it does not transmit. The RTL-SDR frequency error is corrected with a slow AFC (±3.5 kHz).</p>
+    </div></div>
+  </aside>
+</main>
+<script src="../static/map.js"></script>
+<script src="static/aprs.js"></script>
+</body>
+</html>
