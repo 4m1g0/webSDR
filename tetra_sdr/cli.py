@@ -121,9 +121,7 @@ def _make_voice(a, say):
         return None
     from . import codec, voice
     if not codec.binaries():
-        print("Voice needs the ETSI speech codec (downloaded once from etsi.org and built locally).")
-        if sys.stdin.isatty() and input("Download and build it now? [y/N] ").strip().lower() not in ("y", "s", "si"):
-            raise RuntimeError("voice disabled: run `tetra-sdr setup-codec` when you want it")
+        print("Voice needs the ETSI speech codec: it is downloaded from etsi.org and built now, only once.")
         codec.setup(print)
     return voice.VoiceSink(play=getattr(a, "audio", False), save_dir=getattr(a, "save_audio", None), on_message=say)
 
@@ -397,7 +395,7 @@ def build_parser():
     ca.add_argument("-d", "--device", type=int, default=0)
     ca.set_defaults(fn=cmd_carriers)
 
-    sc2 = sub.add_parser("setup-codec", help="download and build the ETSI speech codec (needed for --audio)")
+    sc2 = sub.add_parser("setup-codec", help="download and build the ETSI speech codec now (otherwise done by itself when voice is first needed)")
     sc2.add_argument("--force", action="store_true")
     sc2.set_defaults(fn=cmd_setup_codec)
 

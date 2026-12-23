@@ -16,7 +16,7 @@ with the time, timeslot / channel, **talkgroup (GSSI)**, **talker (ISSI)**, carr
   when it is ready, or press *Transcribe pending*). The model and prompt are those of the Scanner (Scanner -> Settings -> Advanced).
 * Search words (case and accent insensitive), filter by talkgroup, **click a row to play** its audio, export **CSV** / **JSON** (the
   current filters apply). **Encrypted** calls are listed as *encrypted* with no audio and no text (they are never recorded).
-* Needs the TETRA voice codec for audio to exist at all (`tetra-sdr setup-codec`); signalling-only setups produce no rows.
+* Needs the TETRA voice codec for audio to exist at all (prepared by itself the first time); without it there are no rows.
 
 ## How it works
 * `websdr/apps/tetra/transcript.py` (`TetraTranscript`) polls the TETRA hub through its public API only (`channel_ids`,

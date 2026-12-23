@@ -39,11 +39,11 @@ receiver from another application without permission. Details: `docs/mcp.md`.
 | Python >= 3.10 | `python3 -m venv .venv && .venv/bin/pip install -e .` installs everything Python needs from PyPI: numpy, scipy, aiohttp and, for the PMR Scanner's Whisper, `ctranslate2` and `tokenizers`. |
 | The RTL-SDR tools (`rtl_tcp`, `rtl_sdr`, `rtl_test`) | **The only manual step**, and only with a real dongle: install your distribution's `rtl-sdr` package (e.g. `sudo apt install rtl-sdr`, `sudo dnf install rtl-sdr`) and, on Linux, make sure the kernel DVB driver does not grab the dongle (`rtl-sdr` ships the blacklist/udev rules in most distributions). Not needed for `--demo`. |
 | HackRF One / Pro or ADALM-Pluto tools | Only if you use one of those radios: `hackrf` (`hackrf_info`, `hackrf_transfer`; the Pro needs a 2025 or later release) and/or `libiio-utils` (`iio_info`, `iio_attr`, `iio_readdev`). They are found and listed automatically; see `docs/radios.md`. |
-| TETRA voice only | `tetra-sdr setup-codec` (or accept the prompt) downloads the ETSI codec once and compiles it with `gcc`, `clang` or `zig cc`. Without it TETRA still decodes signalling. |
+| DMR and TETRA voice | Nothing: the decoders are prepared by themselves the first time. DMR compiles the bundled `mbelib`; TETRA downloads the ETSI codec and compiles it. If the computer has no C compiler (`gcc`, `clang`, `zig`), one is installed inside the Python environment with pip (`ziglang`, ~100 MB). Without a network the signalling is still decoded. |
 
 Everything else happens by itself the first time you use it, and always degrades gracefully offline: the Whisper model
 (default `small`, ~480 MB, with a progress bar), satellite orbital data (CelesTrak, cached) and the OpenStreetMap map tiles
-(the maps fall back to a lat/lon grid without network). Nothing is downloaded at startup; the only automatic install is a one-time `pip install` of `ctranslate2`/`tokenizers` if they are missing when you first enable transcription (`WEBSDR_STT_OFFLINE=1` forbids it).
+(the maps fall back to a lat/lon grid without network). Nothing is downloaded at startup; the only automatic install is a one-time `pip install` of `ctranslate2`/`tokenizers` if they are missing when you first enable transcription (`WEBSDR_STT_OFFLINE=1` forbids it; `WEBSDR_OFFLINE=1` forbids the downloads of the voice codecs).
 
 FM uses `rtl_tcp` (with seamless tuning); TETRA starts its
 own `rtl_sdr`; when you switch application the previous one releases the dongle. With a `--host` other than loopback,
@@ -78,7 +78,7 @@ The **✈** button sends every transcribed transmission (scanner, TETRA, DMR) to
 
 ## AIS (`/ais/`), DMR (`/dmr/`), radiosondes (`/sonde/`) and antennas (`/antennas/`)
 - **AIS**: ships on a map from the two marine channels at once (`docs/ais.md`).
-- **DMR**: calls of both time slots, talkers, text messages and control signalling; voice only if the `mbelib` library is already installed on the system (`docs/dmr.md`).
+- **DMR**: calls of both time slots, talkers, text messages and control signalling; voice through the bundled `mbelib`, compiled by itself the first time (`docs/dmr.md`).
 - **Radiosondes**: position, height and weather data of the balloons on 400-406 MHz (`docs/radiosondes.md`).
 - **Antennas**: dimensions, impedance, SWR and pattern of the usual designs for a frequency, cable losses, which antenna each receiver has, and a guided **field test** that measures the pattern and gain of real antennas with a known transmitter and compares them (`docs/antennas.md`).
 
@@ -153,10 +153,10 @@ python3 -m venv .venv && .venv/bin/pip install -e .      # installs numpy and sc
 .venv/bin/tetra-sdr selftest                             # must print PASS twice (no radio needed)
 ```
 
-For **voice** (`--audio`) you also need the ETSI ACELP speech codec. It is not distributed with the program:
-`tetra-sdr setup-codec` (or accepting the prompt the first time you use `--audio`) downloads it from etsi.org,
-checks its MD5, adapts it to 64 bits in Python (no `patch` or `git` needed) and compiles it with whatever C compiler
-is available (`gcc`, `clang` or `zig cc`), into `~/.cache/tetra-sdr`. This is the only step that needs a compiler, and only once.
+**Voice** (`--audio`, or the TETRA tab) uses the ETSI ACELP speech codec. It is not distributed with the program:
+the first time it is needed (or with `tetra-sdr setup-codec`) it is downloaded from etsi.org,
+its MD5 is checked, it is adapted to 64 bits in Python (no `patch` or `git` needed) and compiled with whatever C compiler
+is available (`gcc`, `clang` or `zig cc`, installed with pip if there is none), into `~/.cache/tetra-sdr`.
 To play the audio it uses `sounddevice` if installed (`pip install sounddevice`) or, otherwise, the system
 player (`paplay`, `aplay`, `ffplay`, `afplay` or PowerShell). Without a player, `--save-audio DIR` saves WAV files.
 
@@ -249,7 +249,7 @@ interval, without silences; `T` in Unix seconds). The full protocol is in `docs/
 * Voice is decoded per transmission (PTT) incrementally: it arrives ~1 s behind the air, and transmissions
   longer than 25 s are split into chunks (a small gap may be audible).
 * Audio and history live in memory: they are lost when the server restarts. There is a single audio stream per client.
-* Without the ETSI codec (`tetra-sdr setup-codec`) the web interface only works with signalling.
+* While the ETSI codec is being prepared (first time only), or if it cannot be downloaded, the web interface only works with signalling.
 * The call identification for each slot is an estimate based on the channel assigned in the D-SETUP; if the start
   of the call was not heard, the channel is shown without group or speaker.
 

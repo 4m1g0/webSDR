@@ -24,3 +24,4 @@ include = ["tetra_sdr*", "websdr*"]      # every sub-package (apps, rtl433 devic
 
 [tool.setuptools.package-data]
 "*" = ["static/*", "static/**/*"]        # each app's web UI
+"websdr.apps.dmr" = ["mbelib/*"]         # C sources of the vocoder, compiled on first use

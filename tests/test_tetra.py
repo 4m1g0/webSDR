@@ -93,6 +93,42 @@ def test_codec_block_layout():
     assert blk[346] == -127 and blk[435] == -127 and blk[436] == 0
 
 
+def test_compiler_is_installed_only_when_missing(monkeypatch):
+    import pytest
+    from tetra_sdr import codec
+    have, calls = [None], []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        have[0] = ["zig", "cc"]
+        return codec.subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(codec, "find_compiler", lambda: have[0])
+    monkeypatch.setattr(codec.subprocess, "run", run)
+    monkeypatch.setenv("WEBSDR_OFFLINE", "1")
+    with pytest.raises(RuntimeError, match="WEBSDR_OFFLINE"):
+        codec.ensure_compiler(lambda m: None)
+    assert not calls
+    monkeypatch.delenv("WEBSDR_OFFLINE")
+    assert codec.ensure_compiler(lambda m: None) == codec.ensure_compiler(lambda m: None) == ["zig", "cc"]
+    assert len(calls) == 1 and calls[0][1:4] == ["-m", "pip", "install"] and codec.ZIG_SPEC in calls[0]
+
+
+def test_radio_worker_prepares_the_codec_by_itself(monkeypatch, tmp_path):
+    from tetra_sdr import codec
+    from tetra_sdr.web.server import RadioWorker
+    events = []
+
+    class Hub:
+        def on_event(self, e):
+            events.append(e.text)
+    monkeypatch.setattr(codec, "binaries", lambda: None)
+    monkeypatch.setattr(codec, "setup", lambda log: log("Building"))
+    w = RadioWorker(Hub(), freq_hz=390e6)
+    w._prepare_codec().join(5)
+    assert events == ["voice: Building"] and w.codec_error is None
+    assert RadioWorker(Hub(), freq_hz=390e6, speech=object())._prepare_codec() is None
+
+
 def test_voice_talkspurt_grouping():
     from tetra_sdr import voice
 

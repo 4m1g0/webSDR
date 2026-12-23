@@ -1,7 +1,7 @@
 # DMR
 
 Listens to one 12.5 kHz DMR channel (ETSI TS 102 361, Tier I, II and III air interface) and shows what happens on its two time slots: calls,
-talker alias, position, text messages and control signalling. Voice is played only if the mbelib library is installed.
+talker alias, position, text messages and control signalling. Voice is decoded with the bundled mbelib.
 
 ## Use
 
@@ -15,8 +15,14 @@ talker alias, position, text messages and control signalling. Voice is played on
 
 ### Voice
 
-The AMBE+2 vocoder is patented and is not part of this project: it is neither bundled, downloaded nor implemented. `voice.py` looks for an installed
-`libmbe` when the server starts and calls it through ctypes; without it the page says so and everything else works.
+The AMBE+2 vocoder is [mbelib](https://github.com/szechyjs/mbelib) 1.3.0 (ISC licence). Its sources, only the files that DMR needs and unmodified, are in
+`websdr/apps/dmr/mbelib/`. The first time the server starts, `voice.py` compiles them with `gcc`, `clang` or `zig cc` into `~/.cache/websdr/mbelib/`
+(nothing is downloaded) and calls the result through ctypes. Without a compiler an installed `libmbe` is used; if there is none either,
+one is installed with pip (`ziglang`) in the background when DMR is first opened. Meanwhile, or if that fails, the page says so and everything
+else works.
+
+AMBE+2 is covered by patents of DVSI in some countries. The licence of mbelib covers its copyright, not those patents: check your situation before
+you distribute or sell something that includes it.
 
 Encrypted calls are listed with a lock and never decoded: voice bursts are held back until the link control says the call is clear, and are thrown
 away if it is encrypted, protected or from an unknown manufacturer. No decryption is attempted.
@@ -36,7 +42,8 @@ away if it is encrypted, protected or from an unknown manufacturer. No decryptio
 | `coding.py` | Hamming, Golay, QR, BPTC (196,96), embedded LC, short LC, CACH, rate 3/4 trellis, RS (12,9), CRC-8/9/16/32 and masks |
 | `parser.py` | link control, alias, GPS, CSBK, short LC, data headers, packets, text messages |
 | `tracker.py` | calls, packets and messages of each slot |
-| `voice.py` | AMBE frame layout and the mbelib interface |
+| `voice.py` | AMBE frame layout, build and interface of mbelib |
+| `mbelib/` | the vocoder, C sources by its author |
 | `synth.py` | encoder, modulator and the demo repeater at 446.15625 MHz (`--demo`) |
 
 A sync word alone proves nothing: in noise one shows up every few minutes. A call without a readable header is announced after three consecutive
@@ -70,7 +77,9 @@ The encoder used in the tests and the demo is ours, so agreement with it proves 
 The captured bursts and vectors come from the tests of [ok-dmrlib](https://github.com/OK-DMR/ok-dmrlib). Tables were typed in from or compared with
 [MMDVMHost](https://github.com/g4klx/MMDVMHost) and [dsd-fme](https://github.com/lwvmobile/dsd-fme); see the file headers.
 
-**Not checked**: a real signal over the air, and voice with the real mbelib (neither was available).
+The bundled mbelib is run in the tests on the silence frame (quiet) and on random spectra, whose loudness follows the gain sent.
+
+**Not checked**: a real signal over the air, and how real speech sounds (no recording was available).
 
 ## Limits
 

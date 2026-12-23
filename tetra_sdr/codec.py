@@ -1,19 +1,23 @@
-"""TETRA speech: ETSI EN 300 395-2 reference codec, fetched and built on demand.
+"""TETRA speech: ETSI EN 300 395-2 reference codec, fetched and built by itself the first time it is needed.
 
 The ETSI C sources are not redistributed with this project. `setup()` downloads the official zip from etsi.org,
 verifies its MD5, applies the changes needed to compile on a modern 64-bit system (done here in Python, so neither
-`patch` nor `git` is needed) and builds `cdecoder` + `sdecoder` with whatever C compiler is available. Everything
-lives in the user cache directory.
+`patch` nor `git` is needed) and builds `cdecoder` + `sdecoder` with whatever C compiler is available; if there is none,
+`ensure_compiler` installs the `ziglang` package with pip. Everything lives in the user cache directory.
+`WEBSDR_OFFLINE=1` forbids both downloads.
 """
 from __future__ import annotations
 
 import hashlib
+import importlib
+import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -29,6 +33,8 @@ _SRCS = {
                  "fmat_tet.c", "tetra_op.c"],
 }
 EXE = ".exe" if os.name == "nt" else ""
+ZIG_SPEC = "ziglang>=0.13,<0.18"      # a C compiler that pip can install, about 100 MB
+_compiler_lock, _setup_lock = threading.Lock(), threading.Lock()
 
 
 def codec_dir() -> Path:
@@ -52,7 +58,33 @@ def find_compiler() -> list[str] | None:
         if exe:
             return [exe] + cand.split()[1:]
     zig = shutil.which("zig")
-    return [zig, "cc"] if zig else None
+    if zig:
+        return [zig, "cc"]
+    return [sys.executable, "-m", "ziglang", "cc"] if importlib.util.find_spec("ziglang") else None
+
+
+def offline() -> bool:
+    return bool(os.environ.get("WEBSDR_OFFLINE"))
+
+
+def ensure_compiler(log=print) -> list[str]:
+    """The C compiler of the computer; without one, install zig in this Python environment. Blocking, raises RuntimeError."""
+    with _compiler_lock:
+        if cc := find_compiler():
+            return cc
+        why = "automatic downloads are disabled (WEBSDR_OFFLINE)"
+        if not offline():
+            log("No C compiler here: installing one with pip (about 100 MB, only once) ...")
+            cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary", ":all:", ZIG_SPEC]
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+                why = "pip: " + " ".join((p.stderr or p.stdout).strip().splitlines()[-2:])[:300]
+            except (OSError, subprocess.SubprocessError) as e:
+                why = str(e)
+            importlib.invalidate_caches()
+            if cc := find_compiler():
+                return cc
+        raise RuntimeError(f"no C compiler found (gcc, clang or zig) and it could not be installed: {why}")
 
 
 def _port_sources(src: Path) -> None:
@@ -68,19 +100,29 @@ def _port_sources(src: Path) -> None:
 
 
 def setup(log=print, force: bool = False) -> tuple[Path, Path]:
-    if not force and (b := binaries()):
-        return b
-    cc = find_compiler()
-    if not cc:
-        raise RuntimeError(
-            "A C compiler is needed once to build the speech codec (gcc, clang or `zig cc`).\n"
-            "  Linux: install gcc (e.g. `sudo dnf install gcc` / `sudo apt install build-essential`)\n"
-            "  macOS: `xcode-select --install`     Windows: install MSYS2/MinGW gcc, or `pip install ziglang`")
-    d = codec_dir()
-    shutil.rmtree(d, ignore_errors=True)
+    """Download and build the codec unless it is there. Blocking; raises RuntimeError or OSError."""
+    with _setup_lock:
+        if not force and (b := binaries()):
+            return b
+        if offline():
+            raise RuntimeError("the speech codec is not built and automatic downloads are disabled (WEBSDR_OFFLINE)")
+        cc = ensure_compiler(log)
+        d = codec_dir()
+        d.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=d.parent, prefix="build-") as td:     # an interrupted build leaves nothing half done
+            tmp = Path(td)
+            _build(tmp, cc, log)
+            d.mkdir(exist_ok=True)
+            for exe in _SRCS:
+                os.replace(tmp / f"{exe}{EXE}", d / f"{exe}{EXE}")
+        log("The speech codec is ready")
+        return binaries()  # type: ignore[return-value]
+
+
+def _build(d: Path, cc: list[str], log) -> None:
     src = d / "src"
-    src.mkdir(parents=True)
-    log(f"Downloading the ETSI reference codec from etsi.org ...")
+    src.mkdir()
+    log("Downloading the ETSI reference codec from etsi.org ...")
     req = urllib.request.Request(URL, headers={"User-Agent": "tetra-sdr/0.1 (codec setup)"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
@@ -94,15 +136,13 @@ def setup(log=print, force: bool = False) -> tuple[Path, Path]:
                 (src / Path(name).name.lower()).write_bytes(z.read(name))
     _port_sources(src)
     for exe, files in _SRCS.items():
-        log(f"Building {exe} with {' '.join(cc)} ...")
+        log(f"Building {exe} ...")
         cmd = cc + ["-O2", "-w", "-I", str(src), "-o", str(d / f"{exe}{EXE}")] + [str(src / f) for f in files]
         if os.name != "nt":
             cmd.append("-lm")
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if p.returncode:
             raise RuntimeError(f"Compiling {exe} failed:\n{p.stderr[-1500:]}")
-    log(f"Codec ready in {d}")
-    return binaries()  # type: ignore[return-value]
 
 
 # ------------------------------------------------------------------------------------------- decoding

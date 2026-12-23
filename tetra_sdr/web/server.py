@@ -233,10 +233,26 @@ class RadioWorker(threading.Thread):
         self.sdr_device = sdr_device           # a pooled HackRF / Pluto device instead of rtl_sdr (set by the websdr shell)
         self._stop_flag = threading.Event()
         self.error: str | None = None
+        self.codec_error: str | None = None
         self.decoder = None
 
     def stop(self) -> None:
         self._stop_flag.set()
+
+    def _prepare_codec(self) -> threading.Thread | None:
+        """Build the speech codec in the background if it is missing; the radio goes on meanwhile."""
+        from .. import codec
+        if self.speech is not None or codec.binaries():
+            return None
+
+        def work():
+            try:
+                codec.setup(lambda m: self.hub.on_event(Event("info", f"voice: {m}")))
+            except Exception as e:
+                self.codec_error = str(e)
+        t = threading.Thread(target=work, name="codec-setup", daemon=True)
+        t.start()
+        return t
 
     def run(self) -> None:
         from .. import cli, sources
@@ -247,11 +263,22 @@ class RadioWorker(threading.Thread):
         dec = Decoder(hub.on_event)
         self.decoder = dec
         lv = None
-        try:
-            lv = _live.LiveVoice(hub, self.speech, speed=self.speed)
-            dec.voice = lv
-        except Exception as e:  # codec not built: signalling still works
-            hub.on_event(Event("info", f"voice disabled: {e} (run `tetra-sdr setup-codec`)"))
+        preparing = self._prepare_codec()
+        if preparing is not None and self.file:         # a recording can wait for its voice
+            while preparing.is_alive() and not self._stop_flag.is_set():
+                preparing.join(0.2)
+
+        def start_voice(t0: float = 0.0) -> None:       # signalling works without it
+            nonlocal lv, preparing
+            preparing = None
+            try:
+                lv = _live.LiveVoice(hub, self.speech, t0=t0, speed=self.speed)
+                dec.voice = lv
+            except Exception as e:
+                hub.on_event(Event("info", f"no voice: {self.codec_error or e}"))
+
+        if preparing is None or not preparing.is_alive():
+            start_voice()
         closer = lambda: None
         try:
             if self.file:
@@ -288,6 +315,8 @@ class RadioWorker(threading.Thread):
                     if self._stop_flag.is_set():
                         return
                     now = time.time()
+                    if preparing is not None and not preparing.is_alive():
+                        start_voice(t_origin)
                     if now - last_net > 0.5:
                         hub.set_net(net_snapshot(dec, source, carrier))
                         last_net = now
@@ -490,9 +519,6 @@ def main_web(a) -> int:
     if a.demo:
         worker = DemoSource(hub, speed=a.speed)
     else:
-        from .. import codec
-        if not codec.binaries():
-            print("Voice needs the ETSI speech codec; run `tetra-sdr setup-codec` once (signalling works without it).")
         worker = RadioWorker(hub, freq_hz=cli.parse_freq(a.freq) if a.freq else None, file=a.file, rate=a.rate,
                              fmt=a.format, offset=a.offset, gain=a.gain, ppm=a.ppm, device=a.device, speed=a.speed)
     run_web(hub, a.host, a.port, a.token, worker)

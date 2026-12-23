@@ -11,6 +11,7 @@ import pytest
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
+from tetra_sdr.codec import find_compiler
 from websdr.apps.dmr import coding as C
 from websdr.apps.dmr import parser as P
 from websdr.apps.dmr import synth as S
@@ -295,6 +296,9 @@ class FakeVocoder:
     def __init__(self):
         self.frames, self.states = [], 0
 
+    def prepare(self):
+        pass
+
     def new_state(self):
         self.states += 1
         return self.states
@@ -344,10 +348,43 @@ def test_call_of_an_unknown_manufacturer_is_not_decoded():
     assert not v.frames
 
 
-def test_vocoder_without_mbelib(monkeypatch):
+def test_vocoder_without_compiler_nor_system_library(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr("websdr.apps.dmr.voice.find_compiler", lambda: None)
     monkeypatch.setattr("ctypes.util.find_library", lambda _: None)
     v = Vocoder()
-    assert not v.available and "mbelib" in v.reason
+    assert not v.available and "compiler" in v.reason
+
+    def failed(log):
+        raise RuntimeError("no network")
+    monkeypatch.setattr("websdr.apps.dmr.voice.ensure_compiler", failed)
+    v.prepare()
+    v._thread.join(5)
+    assert not v.available and "no network" in v.reason
+
+
+@pytest.mark.skipif(find_compiler() is None, reason="needs a C compiler")
+def test_bundled_mbelib_is_built_once_and_decodes(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr("ctypes.util.find_library", lambda _: None)
+    v = Vocoder()
+    assert v.available and v.reason == ""
+    monkeypatch.setattr("websdr.apps.dmr.voice.find_compiler", lambda: None)
+    assert Vocoder().available                                         # from the cache
+    got = []
+    receive(add_noise(S.modulate(S.repeater(S.call(9, 1234, 1.8), {}, 40), FS, -HW_OFFSET), 20), vocoder=v, cb=lambda *a: got.append(a))
+    ((call, pcm, rate),) = got
+    assert rate == 8000 and len(pcm) == 160 * 90 and call["audio_s"] == 1.8
+    assert np.abs(pcm.astype(int)).max() < 1000                        # the frames of the synthetic call are silence
+    f = np.random.default_rng(1).integers(0, 2, (40, 4, 24), np.uint8)
+    rms = []
+    for gain in (0, 4, 8, 12):                                         # upper bits of the gain: the last four of the first word
+        f[:, 0, 0] = 0
+        f[:, 0, :0:-1] = C.GOLAY_23_12.encode(np.array([[0, 1, 0, 0, 1, 0, 0, 0] + [gain >> i & 1 for i in (3, 2, 1, 0)]], np.uint8))[0]
+        rms.append(np.sqrt((v.decode(v.new_state(), f).astype(float) ** 2).mean()))
+    assert rms[0] < 50 < 5 * rms[0] + 50 < rms[1] < rms[2] < rms[3]
 
 
 # ------------------------------------------------------------------ demo and app

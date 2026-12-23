@@ -75,6 +75,7 @@ class DmrApp(DecoderApp):
     def configure(self, center_hz: float, fs: float) -> None:
         self.push(*self.link.close("retuned"))
         self.framer = Framer(Demod(fs, -HW_OFFSET))
+        self.vocoder.prepare()
         self.link.freq_hz, self.link.t0 = center_hz - HW_OFFSET, time.time()
         self.link.reset()
 
