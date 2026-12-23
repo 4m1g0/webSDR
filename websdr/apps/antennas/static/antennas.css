@@ -110,3 +110,30 @@ dialog::backdrop{background:#000a}
   .params{display:contents}
   .side .row,.side .err{grid-column:1/-1}
 }
+
+/* field test */
+.card.intro{margin-bottom:18px;max-width:820px}
+.card.intro ol{margin:0;padding-left:20px}
+.card.intro li{margin:6px 0}
+#tView .card{margin-bottom:12px}
+#tView .grid2{align-items:start;gap:0 12px}
+.lv{display:grid;grid-template-columns:minmax(120px,auto) minmax(0,1fr);gap:12px;align-items:center}
+.lv canvas{width:100%;height:90px;background:var(--plot);border-radius:6px;cursor:crosshair}
+.big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lvbar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:8px 0}
+.lvbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .1s}
+#lvGain{width:70px} #tLive h2 select{max-width:190px}
+.guide{display:grid;grid-template-columns:190px minmax(0,1fr);gap:14px;align-items:center}
+.guide svg{width:100%;height:auto}
+.ask{font-size:20px;font-weight:600;margin:0 0 6px;line-height:1.25}
+.btn.huge{font-size:18px;padding:14px 22px;width:100%;margin-top:6px}
+.inl input[type=checkbox],.ck input[type=checkbox],.key input{width:auto}
+.inl select{width:auto}
+.fgrid label.ck{flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}
+.ck .inl input{width:80px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+.chip{background:var(--panel2);border:1px solid var(--line);color:var(--mute);border-radius:999px;padding:3px 9px;font:inherit;font-size:12px;cursor:pointer}
+.chip.ok{color:var(--ok);border-color:#3ddc9766} .chip.bad{color:var(--warn);border-color:#5b4a1c} .chip.on{border-color:var(--accent);color:var(--text)}
+.key{display:flex;align-items:center;gap:6px} .key i{width:12px;height:12px;border-radius:3px}
+a.btn{text-decoration:none}
+@media (max-width:520px){.guide{grid-template-columns:minmax(0,1fr)} .guide svg{max-width:180px;margin:0 auto;display:block}}

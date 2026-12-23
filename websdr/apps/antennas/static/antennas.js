@@ -32,9 +32,10 @@ const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>$
 /* ---------------------------------------------------------------- tabs */
 function showTab(t) {
   for (const b of $('tabs').children) { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
-  for (const x of ['design', 'station', 'mine']) $('pane-' + x).classList.toggle('hidden', x !== t);
+  for (const x of ['design', 'test', 'station', 'mine']) $('pane-' + x).classList.toggle('hidden', x !== t);
   store.set('tab', t);
   if (t === 'mine') loadMine();
+  if (t === 'test') loadAnts().catch(() => {}).then(showTests); else if (typeof M !== 'undefined' && M.test && !M.busy) leaveTest();      // the receiver is not kept for a tab nobody sees
   if (t === 'station') runStation();
 }
 $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
@@ -456,5 +457,5 @@ $('dZ0').onchange = () => { store.set('z0', $('dZ0').value); if (R) renderDesign
   matchPreset(); buildParams(); runDesign();
   loadAnts().catch((e) => toast(e.message, true));
   const tab = QUERY.get('tab') || (given ? 'design' : store.get('tab'));
-  showTab(['design', 'station', 'mine'].includes(tab) ? tab : 'design');
+  showTab(['design', 'test', 'station', 'mine'].includes(tab) ? tab : 'design');
 })();

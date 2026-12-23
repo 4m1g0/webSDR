@@ -9,6 +9,7 @@
 <body>
 <nav class="tabs" id="tabs" role="tablist">
   <button data-tab="design" role="tab" class="on">Designer</button>
+  <button data-tab="test" role="tab">Field test</button>
   <button data-tab="station" role="tab">Cable and noise</button>
   <button data-tab="mine" role="tab">My antennas <span class="badge" id="nAnt">0</span></button>
 </nav>
@@ -76,6 +77,20 @@
   <div class="out" id="sOut"></div>
 </section>
 
+<section id="pane-test" class="out hidden">
+  <div id="tHome"></div>
+  <div id="tView" class="hidden">
+    <div class="headrow" id="tHead"></div>
+    <div class="grid2"><div class="card" id="tGuide"></div><div class="card" id="tLive"></div></div>
+    <div id="tRes" class="hidden">
+      <div id="tWarn"></div>
+      <div class="card"><h2>Results</h2><div class="tw"><table id="tTable"></table></div>
+        <p class="muted">Gain: at the maximum of the pattern, or the average around if it is the same in every direction. Variation: strongest minus weakest position; in an antenna that should be omnidirectional it is mostly reflections of the site. Repeat: change of the first position when measured again at the end.</p></div>
+      <div class="card" id="tPolarCard"><h2>Pattern, seen from above <select id="tScale" aria-label="Scale"><option value="same">same scale</option><option value="own">each to its maximum</option></select></h2><div class="legend" id="tLegend"></div><div id="tPolar" class="chart"></div></div>
+    </div>
+  </div>
+</section>
+
 <section id="pane-mine" class="out hidden">
   <div id="mWarn"></div>
   <div class="headrow"><h1>Receivers</h1><span class="muted">Which antenna is connected to each one. Its range steers the automatic choice of receiver.</span></div>
@@ -107,8 +122,25 @@
   <div class="err hidden" id="aErr" role="alert"></div>
   <div class="row end"><button type="button" class="btn" id="aCancel">Cancel</button><button type="submit" class="btn pri">Save</button></div>
 </form></dialog>
+<dialog id="tDlg"><form id="tForm" method="dialog" autocomplete="off">
+  <h2 id="tfTitle">New test</h2>
+  <div class="warn hidden" id="tfLock">There are measurements already, so what would make them incomparable is fixed.</div>
+  <div class="fgrid">
+    <label class="wide">Name <input name="name" maxlength="60" required></label>
+    <label>Transmitter, MHz <input name="mhz" type="number" min="1" max="6000" step="any" required></label>
+    <label>Its signal <select name="mode"><option value="continuous">continuous (carrier, FM...)</option><option value="bursts">short messages (LoRa, 433 MHz...)</option></select></label>
+    <label>Width, kHz <input name="khz" type="number" min="5" max="250" step="any" required></label>
+    <label>Distance, m <input name="distance_m" type="number" min="0.1" max="100000" step="any"></label>
+    <label>Positions <select name="positions"></select></label>
+    <label>What moves <select name="method"><option value="turn">I turn the antenna</option><option value="walk">I walk around with the transmitter</option></select></label>
+  </div>
+  <p class="muted" id="tfHint"></p>
+  <div class="err hidden" id="tfErr" role="alert"></div>
+  <div class="row end"><button type="button" class="btn" id="tfCancel">Cancel</button><button type="submit" class="btn pri">Continue</button></div>
+</form></dialog>
 <div id="tip" class="tip hidden"></div>
 <div id="toast" class="toast hidden" role="status"></div>
 <script src="static/antennas.js"></script>
+<script src="static/measure.js"></script>
 </body>
 </html>

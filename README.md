@@ -80,7 +80,7 @@ The **✈** button sends every transcribed transmission (scanner, TETRA, DMR) to
 - **AIS**: ships on a map from the two marine channels at once (`docs/ais.md`).
 - **DMR**: calls of both time slots, talkers, text messages and control signalling; voice only if the `mbelib` library is already installed on the system (`docs/dmr.md`).
 - **Radiosondes**: position, height and weather data of the balloons on 400-406 MHz (`docs/radiosondes.md`).
-- **Antennas**: dimensions, impedance, SWR and pattern of the usual designs for a frequency, cable losses, and which antenna each receiver has (`docs/antennas.md`).
+- **Antennas**: dimensions, impedance, SWR and pattern of the usual designs for a frequency, cable losses, which antenna each receiver has, and a guided **field test** that measures the pattern and gain of real antennas with a known transmitter and compares them (`docs/antennas.md`).
 
 ## ADS-B (`/adsb/`), APRS (`/aprs/`) and 433 sensors (`/ism/`)
 - **ADS-B** (1090 MHz, 2 MS/s): aircraft on a map with trails, range rings and a polar range plot; squawk 7500/7600/7700 alert. Set your position to decode with a single frame (local CPR).
