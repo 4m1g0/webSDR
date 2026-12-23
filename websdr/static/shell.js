@@ -399,8 +399,8 @@ function renderDevice() {
   const ds = devices();
   if (!ds.length) { $('devText').textContent = 'no receivers'; return; }
   const html = ds.length <= 4
-    ? ds.map((d) => `<span class="rx${d.owner ? '' : ' free'}${d.present ? '' : ' gone'}" style="--rc:${slotColor(d.id)}"><i></i><b>${esc(devTitle(d))}</b><span class="who">${esc(d.present ? ownerTitle(d) || 'free' : 'unplugged')}</span></span>`).join('')
-    : `<b>${ds.length} receivers</b> · ${ds.filter((d) => d.owner).length} in use`;
+    ? ds.map((d) => `<span class="rx${d.owner ? '' : ' free'}${d.present ? '' : ' gone'}" style="--rc:${slotColor(d.id)}"><i></i><b>${esc(devTitle(d))}</b>${d.bias ? '<span class="bias" title="Bias tee on: there is voltage on the antenna connector">⚡</span>' : ''}<span class="who">${esc(d.present ? ownerTitle(d) || 'free' : 'unplugged')}</span></span>`).join('')
+    : `<b>${ds.length} receivers</b> · ${ds.filter((d) => d.owner).length} in use${ds.some((d) => d.bias) ? ' <span class="bias" title="Bias tee on in some receiver">⚡</span>' : ''}`;
   if ($('devText').dataset.k !== html) { $('devText').dataset.k = html; $('devText').innerHTML = html; }
   const p = $('devpanel');
   if (!p.classList.contains('hidden') && !p.contains(document.activeElement)) renderPanel();     // never while something is being typed
@@ -430,6 +430,7 @@ function renderPanel() {
       `<div class="row"><select data-assign aria-label="Use ${esc(devTitle(x))} for" ${x.present ? '' : 'disabled'}><option value="">Use for…</option>` +
       S.apps.filter((a) => a.receiver !== false && (!ownersOf(x).includes(a.id) || x.role === 'elastic')).map((a) => `<option value="${esc(a.id)}">${esc(a.title)}</option>`).join('') + '</select>' +
       (x.owner ? '<button class="btn" data-stop>Stop</button><button class="btn" data-show>Show</button>' : '') + (x.remote && !x.owner ? '<button class="btn" data-forget>Remove</button>' : '') + '</div>' +
+      (x.bias === null || x.bias === undefined ? '' : `<label class="ckl biasl${x.bias ? ' on' : ''}" title="Feeds an LNA through the antenna cable. Only for dongles with a bias tee (RTL-SDR Blog V3 / V4 and similar)"><input type="checkbox" data-bias ${x.bias ? 'checked' : ''} ${x.present || x.bias ? '' : 'disabled'}> ⚡ Bias tee ${x.bias ? 'on: voltage on the antenna connector' : '(power for an LNA)'}</label>`) +
       `<details data-id="${esc(x.id)}" ${open.has(x.id) ? 'open' : ''}><summary>Name, correction and antenna</summary><form>` +
       `<label>Name <input name="label" maxlength="40" placeholder="${esc(x.id)}" value="${esc(x.label || '')}"></label>` +
       `<label>Crystal correction <span><input name="ppm" type="number" min="-200" max="200" step="1" value="${x.ppm || 0}"> ppm</span></label>` +
@@ -460,7 +461,17 @@ $('devpanel').onclick = async (e) => {
     if (r) { S.devs = r; renderPanel(); render(); }
   } else if (d && e.target.closest('[data-show]')) { closePanel(); select(d.owner); }
 };
+async function switchBias(box) {
+  const id = box.closest('.card').dataset.id, on = box.checked, d = devById(id);
+  if (on && !confirm(`Turn on the bias tee of ${devTitle(d)}?\n\nIt puts about 4.5 V on the antenna connector. Do it only with an LNA (or another device) made to be powered through the cable: ` +
+    'an antenna that is a short circuit for DC, or equipment connected directly, can be damaged.\n\nIt stays on for every application until you turn it off here.')) { box.checked = false; return; }
+  box.disabled = true;
+  const r = await attempt(() => api(`api/devices/${id}`, { bias: on }));
+  if (r) { S.devs = r; toast(on ? 'Bias tee on.' : 'Bias tee off.', { ms: 2500 }); }
+  box.blur(); renderPanel(); render();
+}
 $('devpanel').onchange = async (e) => {
+  if (e.target.matches('[data-bias]')) { switchBias(e.target); return; }
   if (!e.target.matches('[data-assign]') || !e.target.value) return;
   const id = e.target.value, want = e.target.closest('.card').dataset.id;
   e.target.value = ''; e.target.blur();

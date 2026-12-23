@@ -1,6 +1,6 @@
 """Small JSON store for what the user decides about the receivers and the tabs (survives a server restart).
 
-``{"receivers": {"rtl:00000042": {"label", "ppm", "reserved", "band", "antenna"}}, "apps": {"adsb": {"device", "protected"}},
+``{"receivers": {"rtl:00000042": {"label", "ppm", "reserved", "band", "antenna", "bias"}}, "apps": {"adsb": {"device", "protected"}},
 "instances": ["fm-2"], "remotes": ["192.168.1.20:1234"], "mcp": true}``.  Receivers are keyed by kind and serial number (see ``DeviceManager.key``), not by index, because
 the index of a dongle changes when others are plugged in or out.
 """

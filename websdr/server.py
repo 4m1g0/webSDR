@@ -148,6 +148,7 @@ def _load_receivers(manager, st: Settings) -> None:
         band = c.get("band")
         s.label, s.ppm, s.reserved = str(c.get("label") or ""), int(c.get("ppm") or 0), bool(c.get("reserved"))
         s.antenna = str(c.get("antenna") or "")
+        s.bias = s.bias or (c.get("bias") is True and s.has_bias)
         s.band = (float(band[0]), float(band[1])) if isinstance(band, list) and len(band) == 2 else None
 
 
@@ -272,7 +273,7 @@ async def api_app_resume(request: web.Request):
 
 
 async def api_device_config(request: web.Request):
-    """Name, crystal correction, antenna band and reservation of a receiver (any subset)."""
+    """Name, crystal correction, antenna band, reservation and bias tee of a receiver (any subset)."""
     manager, st = request.app[MANAGER_KEY], request.app[SETTINGS_KEY]
     s = manager.slot(request.match_info["slot"])
     if s is None:
@@ -288,6 +289,10 @@ async def api_device_config(request: web.Request):
             ppm = int(body["ppm"] or 0)
             if abs(ppm) > 200:
                 raise ValueError("ppm must be between -200 and 200")
+        if "bias" in body and not isinstance(body["bias"], bool):
+            raise ValueError("bias must be true or false")
+        if "bias" in body and not s.has_bias:
+            raise ValueError(f"the bias tee of {s.title} cannot be switched from here")
         if "reserved" in body:
             reserved = bool(body["reserved"])
         if "band" in body:
@@ -302,7 +307,15 @@ async def api_device_config(request: web.Request):
         return _error(e)
     retune = ppm != s.ppm
     s.label, s.ppm, s.reserved, s.band, s.antenna = label, ppm, reserved, band, antenna
-    c = {k: v for k, v in (("label", label), ("ppm", ppm), ("reserved", reserved), ("band", list(band) if band else None), ("antenna", antenna)) if v}
+    failed, again = None, []
+    if "bias" in body and body["bias"] != s.bias:
+        try:
+            again = await manager.set_bias(s, body["bias"])
+        except Exception as e:
+            failed = e
+    # power goes into a cable: it is only remembered for a dongle that its serial number identifies, never for "the second one"
+    known = s.kind != "rtl" or manager.key(s) != s.id
+    c = {k: v for k, v in (("label", label), ("ppm", ppm), ("bias", s.bias and known), ("reserved", reserved), ("band", list(band) if band else None), ("antenna", antenna)) if v}
     if c:
         st.receivers[manager.key(s)] = c
     else:
@@ -315,6 +328,13 @@ async def api_device_config(request: web.Request):
             except Exception:                  # closed meanwhile: the next open applies it
                 pass
     manager._notify()
+    if failed is not None:
+        return _error(f"bias tee not switched: {failed}", 503)
+    for app in again:
+        try:
+            await _restart(request, app)
+        except Exception as e:
+            return _error(f"bias tee on, but {app.title} did not start again: {e}", 503)
     return web.json_response(_devices(manager))
 
 

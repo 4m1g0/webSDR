@@ -56,7 +56,7 @@ class TetraApp(SdrApp):
             raise ValueError("freq_mhz is required (30 to 2000)")
         self._tune_hz = None if demo else freq * 1e6
         slot = await self.manager.acquire(self, freq_hz=self._tune_hz)
-        pooled = slot.kind != "rtl" or bool(slot.remote) or slot.lease_of(self).need is not None     # else: its own rtl_sdr process
+        pooled = slot.kind != "rtl" or bool(slot.remote) or slot.lease_of(self).need is not None or slot.bias     # else: its own rtl_sdr process
         self._cfg = {"freq_mhz": freq_mhz, "gain": gain, "ppm": ppm, "demo": demo}
         try:
             await self._stop_worker()

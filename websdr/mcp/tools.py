@@ -367,7 +367,7 @@ class Toolbox:
             if s.present:
                 i = s.info()
                 rx.append({"id": s.id, "name": s.title, "kind": s.kind, "center_hz": i.get("center_hz"), "sample_rate": i.get("sample_rate"),
-                           "used_by": [le.app.title for le in s.leases], "reserved": s.reserved, "antenna": s.antenna or None,
+                           "used_by": [le.app.title for le in s.leases], "reserved": s.reserved, "antenna": s.antenna or None, "bias_tee": s.bias,
                            "protected": any(getattr(le.app, "protected", False) for le in s.leases)})
         return {"receivers": rx, "synthetic_signals": bool(rx) and all(r["kind"] == "synthetic" for r in rx),
                 "listening": [{"app": h.app.id, "settings": self._settings(h.app), "start_cursor": h.cursor, "minutes_left": round(h.left_s / 60, 1)}

@@ -36,6 +36,7 @@ class SdrDevice:
         self.center_hz = 100e6
         self.gain: float | None = None
         self.ppm = 0
+        self.bias: bool | None = None          # power for an LNA through the antenna cable; None = leave it as it is
 
     def open(self, center_hz: float, sample_rate: int, gain: float | None = None, ppm: int = 0) -> None:
         raise NotImplementedError
@@ -52,6 +53,9 @@ class SdrDevice:
     def set_ppm(self, ppm: int) -> None:
         raise NotImplementedError
 
+    def set_bias(self, on: bool) -> None:
+        raise DeviceError("the bias tee of this radio cannot be switched from here")
+
     def set_sample_rate(self, rate: int) -> None:
         raise NotImplementedError
 
@@ -65,7 +69,7 @@ class SdrDevice:
 
 # ----------------------------------------------------------------------------------------------- rtl_tcp
 
-CMD_FREQ, CMD_RATE, CMD_GAIN_MODE, CMD_GAIN, CMD_PPM, CMD_AGC = 0x01, 0x02, 0x03, 0x04, 0x05, 0x08
+CMD_FREQ, CMD_RATE, CMD_GAIN_MODE, CMD_GAIN, CMD_PPM, CMD_AGC, CMD_BIAS = 0x01, 0x02, 0x03, 0x04, 0x05, 0x08, 0x0E
 
 
 def _free_port() -> int:
@@ -110,7 +114,8 @@ class RtlTcpDevice(SdrDevice):
             if not exe:
                 raise DeviceError("rtl_tcp not found (install the rtl-sdr package)")
             host, port = "127.0.0.1", _free_port()
-            self._proc = subprocess.Popen([exe, "-a", host, "-p", str(port), "-d", str(self.device_index)],
+            # rtl_tcp sets the bias tee when it starts: on with -T, off without it
+            self._proc = subprocess.Popen([exe, "-a", host, "-p", str(port), "-d", str(self.device_index)] + (["-T"] if self.bias else []),
                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             self._sock = self._connect(host, port)
@@ -127,6 +132,8 @@ class RtlTcpDevice(SdrDevice):
         self._send(CMD_RATE, int(sample_rate))
         self._send(CMD_PPM, int(ppm), signed=True)
         self._apply_gain()
+        if self._external and self.bias is not None:
+            self._send(CMD_BIAS, int(self.bias))
         self._send(CMD_FREQ, int(round(center_hz)))
 
     def _connect(self, host: str, port: int) -> socket.socket:
@@ -195,6 +202,10 @@ class RtlTcpDevice(SdrDevice):
     def set_ppm(self, ppm: int) -> None:
         self.ppm = int(ppm)
         self._send(CMD_PPM, self.ppm, signed=True)
+
+    def set_bias(self, on: bool) -> None:
+        self._send(CMD_BIAS, int(bool(on)))
+        self.bias = bool(on)
 
     def set_sample_rate(self, rate: int) -> None:
         self.sample_rate = int(rate)
@@ -303,6 +314,9 @@ class SyntheticDevice(SdrDevice):
 
     def set_ppm(self, ppm: int) -> None:
         self.ppm = int(ppm)
+
+    def set_bias(self, on: bool) -> None:
+        self.bias = bool(on)
 
     def set_sample_rate(self, rate: int) -> None:
         self.sample_rate = int(rate)
@@ -441,7 +455,7 @@ class Slot:
     """One physical (or synthetic, or remote) receiver the manager can lend to apps.
 
     ``label``, ``ppm``, ``reserved`` and ``band`` are the user's: a name, the crystal correction of this unit (added to whatever
-    the app asks for), "only when chosen by hand" and the range (Hz) its antenna is good for."""
+    the app asks for), "only when chosen by hand" and the range (Hz) its antenna is good for.  ``bias``: power for an LNA through the antenna cable."""
 
     def __init__(self, id: str, kind: str, name: str, make, index: int | None = None, serial: str = "") -> None:
         self.id, self.kind, self.name, self.index, self.serial = id, kind, name, index, serial
@@ -455,10 +469,16 @@ class Slot:
         self.reserved = False
         self.band: tuple[float, float] | None = None
         self.antenna = ""                      # id in the catalogue of the Antennas tab
+        self.bias = False
 
     @property
     def title(self) -> str:
         return self.label or self.id
+
+    @property
+    def has_bias(self) -> bool:
+        """Can the bias tee be switched?  Whether the dongle really has one is not known: the chip only moves a pin."""
+        return self.kind in ("rtl", "synthetic")
 
     @property
     def lease(self) -> "Lease | None":
@@ -502,6 +522,7 @@ class Slot:
         le = self.lease
         return {"id": self.id, "kind": self.kind, "name": self.name, "index": self.index, "serial": self.serial,
                 "present": self.present, "label": self.label, "ppm": self.ppm, "antenna": self.antenna, "reserved": self.reserved,
+                "bias": self.bias if self.has_bias else None,
                 "band": list(self.band) if self.band else None, **self.live(),
                 "owner": getattr(le.app, "id", None) if le else None, "remote": self.remote,
                 "owners": [getattr(x.app, "id", None) for x in self.leases],
@@ -724,7 +745,11 @@ class DeviceManager:
                 if dev.revoked:
                     raise DeviceError("receiver taken by another application")
                 app_ppm = int(ppm or 0)
+                if slot.bias and not view:
+                    dev.bias = True
                 raw_open(center_hz, sample_rate, gain, app_ppm + (0 if view else slot.ppm))
+                if not view and slot.bias != bool(getattr(dev, "bias", None)):               # switched while it was opening
+                    dev.set_bias(slot.bias)
                 dev._is_open, dev._opened_at = True, time.monotonic()
                 acc[:] = [0, dev._opened_at]
                 if dev.revoked:
@@ -758,6 +783,7 @@ class DeviceManager:
 
         dev.open, dev.close, dev.read, dev.set_ppm, dev.retune = open, close, read, set_ppm, retune
         dev.refresh_ppm = (lambda: dev.tuner.raw.refresh_ppm()) if view else (lambda: raw_ppm(app_ppm + slot.ppm))
+        dev.refresh_bias = (lambda: dev.tuner.raw.refresh_bias()) if view else (lambda: dev.set_bias(slot.bias))
 
     def _notify(self) -> None:
         for cb in list(self.listeners):
@@ -925,6 +951,42 @@ class DeviceManager:
             if got:
                 self._notify()
         return got
+
+    async def set_bias(self, slot: Slot, on: bool) -> list:
+        """Switch the bias tee now, also when nobody uses the receiver.  Returns the apps to start again: those that drive the
+        dongle with a program of their own (TETRA with ``rtl_sdr``, which knows nothing about the bias tee)."""
+        if not slot.has_bias:
+            raise ValueError(f"the bias tee of {slot.title} cannot be switched from here")
+        if on and not slot.present:
+            raise DeviceError(f"{slot.title} is not connected")
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        loop = asyncio.get_running_loop()
+        async with self._lock:                     # nobody can take the receiver meanwhile
+            old, slot.bias = slot.bias, on
+            try:
+                devs = [d for le in slot.leases for d in le.devices if not getattr(d, "_closed_once", False)]
+                if not devs and slot.present and not (on and slot.leases):
+                    await loop.run_in_executor(None, self._bias_idle, slot, on)
+                for d in [d for d in devs if d._is_open]:                  # one that is still opening looks at slot.bias itself
+                    await loop.run_in_executor(None, d.refresh_bias)
+            except Exception:
+                slot.bias = old
+                raise
+            again = [le.app for le in slot.leases if not le.devices and not le.elastic] if on else []
+        self._notify()
+        return again
+
+    @staticmethod
+    def _bias_idle(slot: Slot, on: bool) -> None:
+        d = slot.make()
+        d.bias = on
+        try:
+            d.open(100e6, 1_024_000)
+            if slot.remote:
+                d.read(100_000)                    # time for the server to carry out the command before the connection ends
+        finally:
+            d.close()
 
     async def release(self, app, slot: Slot | None = None) -> None:
         changed = False

@@ -70,6 +70,21 @@ steady reception, not while scanning). *Use for...* gives it to an application. 
 | Antenna | Which one of the *Antennas* tab is connected (shown when there is any). |
 | Only when I choose it | Never assigned automatically. |
 
+### Bias tee: power for an LNA through the antenna cable
+The ⚡ switch in the card of an RTL-SDR (also one served by `rtl_tcp` elsewhere) puts about 4.5 V on its antenna connector. It asks for
+confirmation, works with the receiver idle or in use, and a ⚡ stays next to its name while it is on.
+
+* Only for dongles that have a bias tee (RTL-SDR Blog V3 / V4 and similar). WebSDR cannot know whether yours has one: the chip moves a pin
+  and nothing reports the result. Measure the voltage, or watch the noise floor rise when the LNA starts.
+* **Do not turn it on** with an antenna that is a short circuit for DC (many loops, folded dipoles and QFH) or with equipment that does not
+  expect voltage connected straight to the dongle.
+* It belongs to the receiver: it stays on for every application, and closing WebSDR does not turn it off. Use the switch, or unplug the dongle.
+* It is remembered for a dongle that its serial number identifies, and applied the next time an application opens it. Among dongles that
+  share a serial number it starts off every time, so that the voltage never ends up on another one.
+* `rtl_biast` before starting WebSDR has no effect: `rtl_tcp` sets the bias tee by itself when it starts, and turns it off unless told otherwise.
+* On a remote receiver the `rtl_tcp` of that computer has to know the command (2.0 does); an older one ignores it without an error.
+* MCP assistants see the state (`bias_tee` in `status`) but cannot change it. HackRF and Pluto are not covered.
+
 These, the receiver and protection of each application and the open copies are stored in `~/.config/websdr/receivers.json`
 (`$XDG_CONFIG_HOME`; not in demo mode), under the **serial number** of the radio, so they follow it when the USB order changes.
 Dongles that share a serial number (many come as `00000001`) can only be told apart by index: give each one its own with
@@ -80,7 +95,7 @@ Dongles that share a serial number (many come as `00000001`) can only be told ap
 |---|---|---|
 | `GET /api/ws` | | WebSocket: `{"type":"state", apps, devices, events}` on connection and on every change |
 | `POST /api/devices/remote` | `{"add": "host:port"}` or `{"remove": slot}` | rtl_tcp receivers |
-| `POST /api/devices/{slot}` | `label`, `ppm`, `antenna`, `band: [lo_hz, hi_hz] \| null`, `reserved` (any subset) | settings of a receiver |
+| `POST /api/devices/{slot}` | `label`, `ppm`, `antenna`, `band: [lo_hz, hi_hz] \| null`, `reserved`, `bias: bool` (any subset) | settings of a receiver |
 | `POST /api/apps/{id}/device` | `device: slot \| "auto"`, `swap: bool` | choose the receiver |
 | `POST /api/apps/{id}/protect` | `protected: bool` | |
 | `POST /api/apps/{id}/resume` | `device: slot` (optional) | start again after losing the receiver |
