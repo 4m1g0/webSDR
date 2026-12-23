@@ -118,7 +118,7 @@ class AdsbApp(SdrApp):
                 self.hw["gain"] = None if cfg["gain"] is None else float(cfg["gain"])
             if cfg.get("ppm") is not None:
                 self.hw["ppm"] = int(cfg["ppm"])
-            await self.manager.acquire(self)
+            await self.manager.acquire(self, freq_hz=FREQ_HZ)
             dev = self.manager.new_device()
             hw = dict(self.hw)
             try:
@@ -161,6 +161,9 @@ class AdsbApp(SdrApp):
         if self.clients and not self.error:
             self.error = "The dongle is being used by another application"
         self._broadcast_state()
+
+    def share_need(self, slot):
+        return FREQ_HZ, self.hw["sample_rate"], None
 
     def status(self) -> dict:
         with self.lock:

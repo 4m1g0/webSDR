@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scanner · WebSDR</title>
+<link rel="stylesheet" href="static/scanner.css">
+</head>
+<body>
+<div id="banner" class="banner err hidden"></div>
+<header class="top">
+  <button class="btn run" id="btnRun" title="Start / stop scanning">Start</button>
+  <div class="status" id="status">Connecting…</div>
+  <div class="right">
+    <button class="pill" id="sttChip" title="Speech to text (Whisper)">Whisper</button>
+    <span class="pill" id="rxChip" title="Receivers">–</span>
+    <span class="tag demo hidden" id="demoTag">demo</span><span class="dot" id="dot" title="Connection"></span>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab sel" data-tab="scan">Scan</button><button class="tab" data-tab="log">Log</button><button class="tab" data-tab="settings">Settings</button>
+</nav>
+
+<main class="page">
+<!-- ===================================================================== SCAN -->
+<section id="tab-scan" class="tabp">
+  <div class="bandbar">
+    <div class="lbl">Quick scan <span class="muted">— click to switch bands on or off, combine as you like</span></div>
+    <div id="bands" class="bands"></div>
+    <div id="bandsInfo" class="muted"></div>
+  </div>
+
+  <div class="cols">
+    <aside class="card now">
+      <div class="lbl">Now <span id="nowState" class="nowstate"></span></div>
+      <div id="bigFreq" class="bigfreq">–</div>
+      <div id="nowLabel" class="nowlabel">&nbsp;</div>
+      <div id="nowMeta" class="muted">&nbsp;</div>
+      <div class="meter"><i id="nowMeter"></i></div>
+      <div class="row ctl">
+        <button class="btn" id="btnHold" title="Stay on the current channel / window">Hold</button>
+        <button class="btn" id="btnSkip" title="Leave the transmission being recorded and carry on scanning">Skip</button>
+        <button class="btn" id="btnLock" title="Never stop on this frequency again">Lock out</button>
+        <label class="btn toggle" title="Hear the transmission being recorded"><input type="checkbox" id="monitor"> Listen live</label>
+      </div>
+      <div class="specbox"><canvas id="spec" width="700" height="110"></canvas>
+        <div class="muted specaxis"><span id="specLo"></span><span id="specMid"></span><span id="specHi"></span></div></div>
+    </aside>
+
+    <section class="card feedcard">
+      <div class="feedhead">
+        <div class="lbl">Transmissions</div>
+        <input type="search" id="feedQ" placeholder="Search words…" autocomplete="off">
+        <select id="feedBand" title="Filter by band"><option value="">All bands</option></select>
+        <label class="chk" title="Hide recordings without recognisable speech"><input type="checkbox" id="feedHideEmpty" checked> speech only</label>
+        <label class="chk" title="Play new transmissions as they arrive"><input type="checkbox" id="feedAuto"> autoplay</label>
+      </div>
+      <div id="feed" class="rows"></div>
+      <div id="feedEmpty" class="empty">Nothing recorded yet. The scanner stops on every transmission it finds, records it and writes down what was said.</div>
+    </section>
+  </div>
+</section>
+
+<!-- ===================================================================== LOG -->
+<section id="tab-log" class="tabp hidden">
+  <div class="card">
+    <form id="filt" class="filters">
+      <input type="search" name="q" placeholder="Search the transcripts…" autocomplete="off" class="grow">
+      <select name="band" id="logBand" title="Band"><option value="">All bands</option></select>
+      <input type="date" name="day_from" title="From day"><input type="date" name="day_to" title="To day">
+      <label class="chk"><input type="checkbox" name="with_text" checked> only with text</label>
+      <button class="btn primary small" type="submit">Search</button>
+      <button class="btn small" type="button" id="filtClear">Clear</button>
+    </form>
+    <div class="row between">
+      <div class="muted" id="logCount"></div>
+      <div class="row">
+        <button class="btn small" id="btnRetry" title="Transcribe the recordings that have no text yet">Transcribe pending</button>
+        <a class="btn small" id="expCsv" href="#">CSV</a><a class="btn small" id="expJson" href="#">JSON</a>
+        <button class="btn small bad" type="button" id="filtDelete" title="Delete every row that matches the filter">Delete matching…</button>
+      </div>
+    </div>
+    <div id="logRows" class="rows"></div>
+    <div class="row pad"><button class="btn small" id="prev">‹ Newer</button><button class="btn small" id="next">Older ›</button></div>
+  </div>
+</section>
+
+<!-- ===================================================================== SETTINGS -->
+<section id="tab-settings" class="tabp hidden">
+  <div class="card">
+    <div class="row between">
+      <div><div class="lbl">Custom entries</div>
+        <div class="muted">Frequencies and ranges of your own. The ready-made bands (PMR, marine, airband…) are on the Scan tab.</div></div>
+      <div class="row"><span id="saveMsg" class="muted"></span><button class="btn primary" id="save">Save settings</button></div>
+    </div>
+    <div class="scroll"><table id="entries" class="tbl">
+      <thead><tr><th>Label</th><th>From MHz</th><th title="Empty = a single frequency">To MHz</th><th>Step kHz</th><th>Mode</th><th>BW kHz</th>
+        <th title="Check this one first and revisit it often">Prio</th><th title="Never scan this entry">Lock</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div id="entriesEmpty" class="muted pad">No custom entries. Add a frequency or a range to scan on top of the bands you switched on.</div>
+    <div class="row">
+      <button class="btn small" id="addEntry">＋ Add frequency / range</button>
+      <button class="btn small" id="expList">Export list (JSON)</button>
+      <label class="btn small">Import list (JSON)<input type="file" id="impList" accept="application/json,.json" hidden></label>
+      <span id="entryEst" class="muted"></span>
+    </div>
+  </div>
+
+  <details class="card adv" id="advanced">
+    <summary>Advanced</summary>
+    <div class="grid">
+      <fieldset><legend>Scanning</legend>
+        <label>Mode <select id="scan_mode"><option value="list">Channel list (fast)</option><option value="discover">Discovery (sweep the custom ranges)</option></select></label>
+        <label class="chk"><input type="checkbox" id="allow_wfm"> allow wide FM entries</label>
+        <label title="Priority entries are revisited this often">Priority check every (s) <input type="number" id="priority_period_s" step="0.5"></label>
+        <label>Sample rate <select id="sample_rate"><option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option><option value="2048000">2.048 MS/s</option><option value="2400000">2.4 MS/s</option></select></label>
+        <label>Extra followers <input type="number" id="max_extra" min="0" max="8"></label>
+        <label>Gain (dB, empty = auto) <input type="text" id="gain" size="5"></label>
+        <label class="chk"><input type="checkbox" id="keep_running"> keep scanning when the browser is closed</label>
+      </fieldset>
+      <fieldset><legend>Squelch and timing</legend>
+        <label>Open at SNR (dB) <input type="number" id="open_db" step="0.5"></label>
+        <label>Close below (dB) <input type="number" id="close_db" step="0.5"></label>
+        <label title="Also treat the signal as gone when it falls this far below its own level. 0 = off">Drop below peak (dB) <input type="number" id="drop_db" step="1"></label>
+        <label>Hang time (s) <input type="number" id="hang_s" step="0.5"></label>
+        <label>Min. transmission (s) <input type="number" id="min_tx_s" step="0.1"></label>
+        <label>Max. transmission (s) <input type="number" id="max_tx_s" step="10"></label>
+        <label>Stuck carrier lock-out (s) <input type="number" id="temp_lockout_s" step="10"></label>
+        <label class="chk"><input type="checkbox" id="ctcss"> detect CTCSS tone</label>
+      </fieldset>
+      <fieldset><legend>Recording and storage</legend>
+        <label>WAV rate <select id="wav_rate"><option value="16000">16 kHz</option><option value="8000">8 kHz (smaller)</option></select></label>
+        <label>Keep (days, 0 = forever) <input type="number" id="ret_days" min="0"></label>
+        <label>Keep up to (GB, 0 = no limit) <input type="number" id="ret_gb" min="0" step="0.5"></label>
+        <button class="btn small" id="purge">Apply retention now</button>
+        <div class="lbl" style="margin-top:6px">Locked-out frequencies</div>
+        <div id="lockout" class="chips"></div>
+        <div class="row"><input type="text" id="lockIn" size="10" placeholder="MHz"><button class="btn small" id="lockAdd">Lock out</button></div>
+      </fieldset>
+      <fieldset><legend>Transcription (OpenAI Whisper)</legend>
+        <label class="chk"><input type="checkbox" id="stt_enabled"> transcribe what is recorded</label>
+        <label>Model <select id="stt_model"></select></label>
+        <div id="sttModelNote" class="muted"></div>
+        <label>Language <select id="stt_language"><option value="auto">auto-detect</option><option value="es">Spanish (es)</option><option value="en">English (en)</option>
+          <option value="ca">Catalan (ca)</option><option value="gl">Galician (gl)</option><option value="eu">Basque (eu)</option><option value="fr">French (fr)</option><option value="pt">Portuguese (pt)</option></select></label>
+        <label class="wide">Initial prompt (vocabulary hint, empty = none)
+          <textarea id="stt_prompt" rows="3" maxlength="600" spellcheck="false"></textarea></label>
+        <button type="button" class="btn small" id="stt_prompt_reset">Restore default prompt</button>
+        <label>Hide below confidence <input type="number" id="stt_min_conf" min="0" max="1" step="0.05"></label>
+        <label>Queue length <input type="number" id="stt_queue" min="1" max="500"></label>
+        <label class="chk"><input type="checkbox" id="stt_allow_download"> allow downloading the model on first use</label>
+        <div id="sttBar" class="bar" hidden><div id="sttBarFill"></div></div>
+        <div id="sttHelp" class="muted"></div>
+        <div class="muted">The TETRA tab uses this same model to keep its own transcript.</div>
+      </fieldset>
+    </div>
+    <p class="muted legal">Listening to and recording radio traffic is regulated. Comply with the law where you are: TETRA services and
+      private communications are protected in most jurisdictions.</p>
+  </details>
+</section>
+</main>
+<script src="static/scanner.js"></script>
+</body>
+</html>

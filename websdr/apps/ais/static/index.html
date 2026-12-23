@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIS · WebSDR</title>
+<link rel="stylesheet" href="../static/map.css">
+<link rel="stylesheet" href="static/ais.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Receiver position</div>
+    <div class="row">
+      <input id="homeLat" type="text" inputmode="decimal" size="8" placeholder="lat" aria-label="Latitude">
+      <input id="homeLon" type="text" inputmode="decimal" size="8" placeholder="lon" aria-label="Longitude">
+      <button class="btn small" id="homeSet" title="Apply the typed position">Set</button>
+      <button class="btn small" id="homeGeo" title="Use the browser geolocation">Use my location</button>
+      <button class="btn small" id="homePick" title="Click a point on the map to set the position">Pick on map</button>
+      <button class="btn small" id="homeClear" title="No position: no range and bearing">Clear</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="gainrow"><label class="tl"><input type="checkbox" id="gainAuto" checked> auto</label>
+      <input type="range" id="gain" min="0" max="49.6" step="0.1" value="40" disabled aria-label="Gain"><b id="gainV" class="num">auto</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">ppm</div>
+    <input id="ppm" type="number" value="0" step="1" min="-200" max="200" title="Frequency correction of the receiver">
+  </div>
+  <div class="group">
+    <div class="lbl">Map</div>
+    <div class="row">
+      <label class="tl"><input type="checkbox" id="tilesOn"> tiles</label>
+      <label class="tl"><input type="checkbox" id="labelsOn" checked> names</label>
+      <label class="tl"><input type="checkbox" id="trailsOn" checked> trails</label>
+      <button class="btn small" id="fitBtn" title="Show every vessel">Fit</button>
+    </div>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="errBox" class="banner err hidden"><span id="errText"></span> <button class="btn small hidden" id="resumeBtn">Start again</button></div>
+<div id="spanBox" class="banner hidden">The receiver is tuned too far from 162 MHz to hear the AIS channels.
+  <button class="btn small" id="tuneBtn">Tune to 162 MHz</button></div>
+<div id="alertBox" class="banner emerg hidden"></div>
+
+<div class="statsbar">
+  <div><b id="stVes">0</b><span>vessels</span></div>
+  <div><b id="stPos">0</b><span>with position</span></div>
+  <div><b id="stA">0</b><span>msg/min A</span></div>
+  <div><b id="stB">0</b><span>msg/min B</span></div>
+  <div><b id="stMsg">0</b><span>messages</span></div>
+  <div title="Clear bursts that did not pass the checksum"><b id="stBad">0</b><span>bad CRC</span></div>
+  <div><b id="stRange">—</b><span>max range</span></div>
+  <div title="Median carrier error of the received signals: mostly the error of this receiver"><b id="stOff">—</b><span>freq. error</span></div>
+  <div><b id="stCpu">—</b><span>decoder CPU</span></div>
+</div>
+
+<div class="page">
+  <section class="mapcol">
+    <div id="map" class="mapbox"></div>
+    <div class="maplegend" id="legend"></div>
+  </section>
+  <aside class="side">
+    <section class="card">
+      <h3>Selected vessel <button class="btn small hidden" id="selClose" title="Close">×</button></h3>
+      <div id="selEmpty" class="muted">Click a vessel on the map or in the table.</div>
+      <div id="selBody" class="hidden">
+        <div class="selhead"><b id="sName">—</b><span id="sBadge" class="badge"></span></div>
+        <div id="sSub" class="muted"></div>
+        <div class="kv" id="selKv"></div>
+      </div>
+    </section>
+    <section class="card">
+      <h3>Spectrum <span class="muted" id="specInfo">162 MHz ± 60 kHz</span></h3>
+      <canvas id="spec"></canvas>
+    </section>
+  </aside>
+</div>
+
+<section class="card tablecard">
+  <h3>Vessels
+    <span class="tfilters">
+      <input id="q" type="text" placeholder="search name / MMSI / callsign / destination" size="30" aria-label="Search">
+      <select id="kindSel" aria-label="Kind">
+        <option value="">All</option><option value="ship">Ships</option><option value="A">Class A</option><option value="B">Class B</option>
+        <option value="moving">Moving (&gt; 0.5 kn)</option><option value="base">Base stations</option><option value="aton">Aids to navigation</option>
+        <option value="aircraft">SAR aircraft</option><option value="alarm">Emergency beacons</option>
+      </select>
+      <label class="tl"><input type="checkbox" id="onlyPos"> with position</label>
+      <a class="btn small" id="csvLink" href="api/vessels.csv" download>CSV</a>
+      <a class="btn small" id="jsonLink" href="api/vessels" target="_blank" rel="noopener">JSON</a>
+      <button class="btn small" id="clearBtn">Clear list</button>
+    </span>
+  </h3>
+  <div class="tablewrap">
+    <table id="vTable"><thead><tr>
+      <th data-k="name">Name</th><th data-k="mmsi">MMSI</th><th data-k="country" class="l">Flag</th><th data-k="what" class="l">Type</th>
+      <th data-k="speed">Speed (kn)</th><th data-k="course">Course</th><th data-k="destination" class="l">Destination</th>
+      <th data-k="distance_km">Dist (km)</th><th data-k="bearing">Bearing</th><th data-k="level_db">dBFS</th><th data-k="messages">Msgs</th>
+      <th data-k="seen">Seen</th></tr></thead>
+    <tbody id="vBody"></tbody></table>
+    <div id="vEmpty" class="muted pad"></div>
+  </div>
+</section>
+
+<section class="card tablecard">
+  <h3>Messages <span class="tfilters">
+    <label class="tl"><input type="checkbox" id="rawOn" checked> NMEA</label>
+    <label class="tl"><input type="checkbox" id="pauseOn"> pause</label>
+    <a class="btn small" id="nmeaLink" href="api/nmea" target="_blank" rel="noopener">Open as text</a></span></h3>
+  <div id="log" class="rawlog"></div>
+</section>
+
+<section class="card help">
+  <h3>Help</h3>
+  <p>AIS is the position broadcast of ships, in bursts of 27 ms on two VHF channels: <b>A 161.975</b> and <b>B 162.025 MHz</b>. Both are
+  decoded at the same time. Large ships (class A) report every 2 to 10 s under way and every 3 min at anchor; small craft (class B) every 30 s or
+  slower; names and destinations every 6 min, so a new vessel may stay without a name for a while.</p>
+  <p>A vertical antenna for 162 MHz (a quarter wave is 46 cm of wire) with a view of the water works; height matters most: expect
+  10 to 40 km. Positions and names are what the ships send, nobody checks them: <b>not for navigation nor for emergencies</b>.</p>
+</section>
+<script src="../static/map.js"></script>
+<script src="static/ais.js"></script>
+</body>
+</html>

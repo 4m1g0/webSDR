@@ -12,16 +12,26 @@
   <nav id="apps" class="apps" aria-label="Applications"></nav>
   <button id="more" class="more" title="All applications" aria-label="All applications">▾</button>
   <div class="spacer"></div>
-  <button id="device" class="devchip" title="SDR receivers (click for details)">
-    <span class="dot" id="devDot"></span><span id="devText">…</span>
-  </button>
+  <div id="layouts" class="layouts" role="group" aria-label="Layout">
+    <button data-n="1" title="One application (Alt+Shift+1)" aria-label="One application"><i class="l1"></i></button>
+    <button data-n="2" title="Two side by side (Alt+Shift+2)" aria-label="Two side by side"><i class="l2"></i></button>
+    <button data-n="3" title="Two stacked (Alt+Shift+3)" aria-label="Two stacked"><i class="l3"></i></button>
+    <button data-n="4" title="Four (Alt+Shift+4)" aria-label="Four"><i class="l4"></i></button>
+  </div>
+  <button id="mcp" class="devchip" title="Let an AI assistant (Claude) use the receivers" aria-label="AI assistant (MCP)" aria-expanded="false">🤖<i id="mcpDot"></i></button>
+  <button id="tg" class="devchip" title="Send the transcribed transmissions to a Telegram channel" aria-label="Telegram" aria-expanded="false">✈<i id="tgDot"></i></button>
+  <button id="device" class="devchip" title="Receivers: who uses each one, names, correction" aria-label="Receivers" aria-expanded="false"><span id="devText">…</span></button>
 </header>
 <div id="devpanel" class="panel hidden" role="dialog" aria-label="Receivers"></div>
+<div id="mcppanel" class="panel hidden" role="dialog" aria-label="AI assistant (MCP)"></div>
+<div id="tgpanel" class="panel hidden" role="dialog" aria-label="Telegram"></div>
 <div id="menu" class="menu hidden" role="menu"></div>
 <main id="stage">
   <div id="frames"></div>
+  <div id="panes"></div>
   <div id="empty" class="empty hidden">No applications available.</div>
-  <div id="offline" class="offline hidden">Connection to the server lost… reconnecting.</div>
+  <div id="offline" class="offline hidden" role="status">Connection to the server lost… reconnecting.</div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 </main>
 <script src="static/shell.js"></script>
 </body>

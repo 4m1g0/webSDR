@@ -101,3 +101,26 @@ td.st-active{color:var(--ok)} td.st-ended{color:var(--mute)}
 .startbtns{display:flex;gap:10px}
 #stMsg{margin-top:10px;min-height:18px;color:var(--warn)}
 @media (max-width:600px){.startgrid{grid-template-columns:1fr}}
+
+/* ---- transcript tab (additive) */
+.tabs{display:flex;gap:4px}
+.tab{background:transparent;color:var(--mute);border:1px solid transparent;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+.tab:hover{color:var(--text)} .tab.on{background:var(--panel2);color:var(--text);border-color:var(--line)}
+.tbadge{background:var(--accent);color:#04202e;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}.tbadge:empty{display:none}
+.trhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}.trhead h2{margin:22px 0 10px}
+.switch{display:flex;gap:8px;align-items:center;cursor:pointer}
+.bar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:6px 0}.bar>div{height:100%;width:0;background:var(--accent);transition:width .4s}
+.trfilters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.grow{flex:1}
+.trfilters input,.trfilters select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit}
+.trfilters input{min-width:240px}
+a.btn{text-decoration:none;display:inline-block}
+.trrows{display:flex;flex-direction:column;gap:6px}
+.trrow{display:grid;grid-template-columns:72px 250px 1fr auto;gap:4px 14px;align-items:baseline;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+.trrow:hover{border-color:var(--accent)} .trrow.playing{border-color:var(--play);box-shadow:0 0 0 1px var(--play)}
+.trrow .t{color:var(--mute);font-variant-numeric:tabular-nums}.trrow .who{font-size:12px;color:var(--mute)}.trrow .who b{color:var(--text)}
+.trrow .txt{font-size:15px}.trrow .txt.empty{color:var(--mute);font-style:italic}.trrow .dur{color:var(--mute);font-size:12px}
+.trrow.enc{opacity:.7}.badge{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);color:var(--mute)}
+.badge.bad{color:var(--bad);border-color:var(--bad)}.badge.warn{color:var(--warn);border-color:var(--warn)}
+@media (max-width:700px){.trrow{grid-template-columns:1fr auto}.trrow .t,.trrow .who{grid-column:1/-1}}
+.muted{color:var(--mute);font-size:13px}
+.vhide{display:none!important}

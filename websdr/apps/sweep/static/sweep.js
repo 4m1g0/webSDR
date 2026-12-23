@@ -429,11 +429,15 @@ function select(f, id) {
   dirty = true; renderTable();
 }
 function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }
-const APP_ICON = {fm: '📻', tetra: '📡', lora: '〰️', adsb: '✈️', aprs: '📍', ism: '🌡️'};
-const APP_NAME = {fm: 'FM', tetra: 'TETRA', lora: 'LoRa', adsb: 'ADS-B', aprs: 'APRS', ism: '433 sensors'};
+const APP_ICON = {fm: '📻', tetra: '📡', lora: '〰️', adsb: '✈️', aprs: '📍', ism: '🌡️', sat: '🛰️', ais: '🚢', dmr: '📟', sonde: '🎈'};
+const APP_NAME = {fm: 'FM', tetra: 'TETRA', lora: 'LoRa', adsb: 'ADS-B', aprs: 'APRS', ism: '433 sensors', sat: 'Satellites', ais: 'AIS', dmr: 'DMR', sonde: 'Radiosondes'};
 function modeFor(f) { const m = f / 1e6; return (m >= 87.5 && m <= 108) ? 'wfm' : (m >= 108 && m <= 137) ? 'am' : 'nfm'; }
 // open the right app at this frequency (the shell forwards ?freq=&mode= to the app)
 function openIn(app, f, mode) {
+  if (window.parent && window.parent !== window) {        // inside the shell: it opens the tab without reloading the others
+    window.parent.postMessage({type: 'websdr:open', app, freq: Math.round(f), mode: mode || null}, location.origin);
+    return;
+  }
   const tok = TOKEN ? '&token=' + encodeURIComponent(TOKEN) : '';
   const url = new URL('../?app=' + encodeURIComponent(app) + '&freq=' + Math.round(f) + (mode ? '&mode=' + mode : '') + tok, location.href).href;
   try { (window.parent && window.parent !== window ? window.parent : window).location.href = url; } catch (e) { location.href = url; }

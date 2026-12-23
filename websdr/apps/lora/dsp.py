@@ -216,6 +216,7 @@ class Detector:
         self.os = int(round(os_))
         self.sfs = sorted({int(s) for s in sf_candidates})
         self.sync_word = sync_word
+        self.ldro = None                              # forced low-data-rate optimisation (None = automatic)
         self.freq_hz = float(freq_hz)
         self.t0, self._clock = t0, clock
         self.collect_lines = collect_lines
@@ -244,6 +245,19 @@ class Detector:
         self._cfo_age = 0.0
         self._best = (None, 0.0)
         self._floor = None
+
+    def resume(self, base: int, noise: float, sf: int, last: int, hits: list, ref: float) -> None:
+        """Start on a preamble that somebody else found (``gateway.py``): the next samples given are those from stream position ``base``,
+        ``hits`` the starts of the windows with the preamble, ``last`` the start of the last of them and ``ref`` their bin."""
+        self.reset()
+        self._base = int(base)
+        self._pos = {s: int(base) for s in self.sfs}
+        self._noise_lin = self._ema = max(float(noise), 1e-12)
+        Ns = (1 << sf) * self.os
+        self._lock = {"sf": sf, "N": 1 << sf, "Ns": Ns, "W": last, "next": last + Ns, "hits": list(hits), "since_up": 0, "ref_bin": ref}
+        self._floor = min(hits) - 3 * Ns
+        self._state = _TRACK
+        self._locked_sf = sf
 
     @property
     def _buf(self) -> np.ndarray:
@@ -740,7 +754,7 @@ class Detector:
         down = np.conj(_crit_chirp(sf))
         ar = np.arange(N)
         thr, _ = _calib(sf, self.os)
-        cap = phy.n_frame_symbols(sf, 255, 4, True, True, None, self.bw) if 7 <= sf <= 12 else 4096
+        cap = phy.n_frame_symbols(sf, 255, 4, True, True, self.ldro, self.bw) if 7 <= sf <= 12 else 4096
         while True:
             j = len(lk["syms"])
             if (lk["total"] is not None and j >= lk["total"]) or j >= cap:
@@ -774,7 +788,7 @@ class Detector:
             self._floor = max(int(math.floor(P)) - Ns - 4, self._base)
             lk["low"] = lk["low"] + 1 if ratio_sym < 0.9 * thr else 0
             if len(lk["syms"]) == 8 and 7 <= sf <= 12:
-                hd = phy.decode_packet(lk["syms"], sf, self.bw)
+                hd = phy.decode_packet(lk["syms"], sf, self.bw, self.ldro)
                 if hd is not None and hd["header_ok"]:
                     lk["total"] = hd["n_symbols"]
             if lk["total"] is None and len(lk["syms"]) > 8 and lk["low"] >= 3:
@@ -790,7 +804,7 @@ class Detector:
         if energy_end:
             while len(syms) > 8 and ratios[len(syms) - 1] < 0.9 * thr:
                 syms.pop(); spec.pop(); ratios.pop()
-        decoded = phy.decode_packet(syms, sf, self.bw) if 7 <= sf <= 12 else None
+        decoded = phy.decode_packet(syms, sf, self.bw, self.ldro) if 7 <= sf <= 12 else None
         if self.t0 is not None:
             t = self.t0 + lk["p_start"] / self.fs
         else:
@@ -799,6 +813,7 @@ class Detector:
         ev = {"kind": "packet", "t": float(t), "freq_hz": self.freq_hz, "bw": int(self.bw), "sf": int(sf),
               "cfo_hz": float(cfo_hz), "snr_db": float(lk["snr_db"]),
               "rssi_dbfs": float(lk["rssi"]), "preamble_syms": int(lk["npre"]), "sync_word": lk["sync"],
+              "tau_bins": float(lk["tau"]), "timing_rate": float(lk["rate"]),
               "duration_ms": float(dur), "symbols": [int(s) for s in syms], "decoded": decoded,
               # absolute channel-sample indices (same base as ``total_samples``): preamble start, SFD start,
               # first payload symbol, end of the last symbol

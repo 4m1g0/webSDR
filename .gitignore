@@ -5,3 +5,4 @@ __pycache__/
 *.cu8
 *.cfile
 .venv/
+build/

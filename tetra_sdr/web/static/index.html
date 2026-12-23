@@ -16,6 +16,10 @@
     </div>
   </div>
   <div class="net" id="net"></div>
+  <nav class="tabs" id="viewTabs">
+    <button class="tab on" data-view="monitorView">Monitor</button>
+    <button class="tab" data-view="transcriptView">Transcript <span class="tbadge" id="trBadge"></span></button>
+  </nav>
   <div class="conn">
     <span class="dot" id="connDot"></span><span id="connText">Connecting…</span>
     <button id="audioBtn" class="btn primary big">🔊 Enable audio</button>
@@ -41,7 +45,7 @@
 
 <div id="audioHint" class="banner hidden">The browser blocks sound until you <b>click anywhere</b> on the page (or press Enable audio).</div>
 
-<main>
+<main id="monitorView">
   <section>
     <h2>Channels <small id="chanCount"></small></h2>
     <div id="channels" class="channels">
@@ -64,6 +68,35 @@
       <ul id="feed" class="feed"></ul>
     </section>
   </div>
+
+  <section>
+    <h2>Transcript <small id="trLiveState"></small> <button class="btn small" id="trLiveOpen" title="Search, filter, play and export the whole log">Full log</button></h2>
+    <div id="trLive" class="trrows"><div class="empty">What is said on each call appears here as soon as the call ends.</div></div>
+  </section>
+</main>
+
+<main id="transcriptView" class="vhide">
+  <section class="trpanel">
+    <div class="trhead">
+      <h2>Transcript <small id="trCount"></small></h2>
+      <label class="switch" title="Transcribe every finished, non-encrypted call with Whisper (remembered)">
+        <input type="checkbox" id="trOn" checked> <span>Transcribe calls</span></label>
+      <span id="trState" class="chip"></span>
+    </div>
+    <div id="trBarWrap" class="bar hidden"><div id="trBar"></div></div>
+    <div id="trNote" class="muted"></div>
+    <div class="trfilters">
+      <input type="search" id="trQ" placeholder="Search the text…" autocomplete="off">
+      <select id="trGroup"><option value="">All talkgroups</option></select>
+      <button class="btn small" id="trRetry" title="Transcribe the calls that were waiting for the model">Transcribe pending</button>
+      <span class="grow"></span>
+      <a class="btn small" id="trCsv" href="#">Export CSV</a>
+      <a class="btn small" id="trJson" href="#">Export JSON</a>
+    </div>
+    <div id="trRows" class="trrows"><div class="empty">No calls transcribed yet. Finished calls appear here as soon as they end.</div></div>
+    <div class="trpager"><button class="btn small" id="trMore" hidden>Older…</button></div>
+    <audio id="trAudio" preload="none"></audio>
+  </section>
 </main>
 
 <footer class="player" id="player">
@@ -89,5 +122,6 @@
 </footer>
 
 <script src="static/app.js"></script>
+<script src="static/transcript.js"></script>
 </body>
 </html>

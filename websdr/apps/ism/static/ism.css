@@ -76,3 +76,5 @@ canvas{max-width:100%}
 .help p{margin:4px 0;font-size:12px;color:var(--mute)}
 .help b{color:var(--text)}
 @media(max-width:1100px){.page{flex-direction:column}.side{flex:none;width:100%}.ana{flex-direction:column}.unk{flex:none;width:100%}}
+.dev .extra{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:11px}
+.kv{color:var(--mute)}

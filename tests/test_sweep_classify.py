@@ -17,7 +17,7 @@ def test_band_plan_suggestions():
     assert top(125.0e6, 8e3, 40) == ("fm", "am")
     assert top(145.5e6, 12e3, 30) == ("fm", "nfm")
     assert top(144.8e6, 12e3, 5)[0] == "aprs"
-    assert top(420.15e6, 25e3, 100)[0] == "tetra"
+    assert top(423.0e6, 25e3, 100)[0] == "tetra"
     assert top(390.0e6, 25e3, 100)[0] == "tetra"
     assert top(420.3e6, 12e3, 60) == ("fm", "nfm")           # narrow in the TETRA band: analogue
     assert top(433.92e6, 20e3, 5)[0] == "ism"
@@ -26,7 +26,7 @@ def test_band_plan_suggestions():
 
 
 def test_ambiguity_offers_several_options():
-    s = suggest(420.15e6, 25e3, 40)                          # TETRA or analogue PMR: show both
+    s = suggest(423.0e6, 25e3, 40)                          # TETRA or analogue PMR: show both
     apps = {(x["app"], x["mode"]) for x in s if x["score"] >= 0.25}
     assert ("tetra", None) in apps and ("fm", "nfm") in apps
     s = suggest(868.1e6, 40e3, 50)                           # narrow in 868: sensor or LoRa
@@ -47,7 +47,7 @@ def test_suggest_endpoint():
         c = TestClient(TestServer(app.subapp()))
         await c.start_server()
         try:
-            r = await c.get("/api/suggest", params={"freq": "420150000", "bw": "25000"})
+            r = await c.get("/api/suggest", params={"freq": "423000000", "bw": "25000"})
             j = await r.json()
             assert r.status == 200 and j["suggestions"][0]["app"] == "tetra"
             assert (await c.get("/api/suggest")).status == 400

@@ -137,7 +137,7 @@ def test_listeners_notified_and_info_devices():
         await a.deactivate()
         assert len(hits) == 2
         i = m.info()
-        assert [d["id"] for d in i["devices"]] == ["demo0", "demo1"] and i["name"] == "2 receptores"
+        assert [d["id"] for d in i["devices"]] == ["demo0", "demo1"] and i["name"] == "2 receivers"
     run(go())
 
 

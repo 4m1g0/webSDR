@@ -19,7 +19,10 @@ const MODES = {
   wfm: {bw: [100000, 150000, 200000, 250000], def: 200000},
   nfm: {bw: [6250, 8500, 12500, 16000, 25000], def: 12500},
   am:  {bw: [5000, 6000, 8000, 10000, 15000], def: 10000},
+  usb: {bw: [1800, 2100, 2400, 2700, 3000], def: 2400},
+  lsb: {bw: [1800, 2100, 2400, 2700, 3000], def: 2400},
 };
+const isSsb = m => m === 'usb' || m === 'lsb';
 
 /* ---------- WebSocket ---------- */
 function wsUrl() {
@@ -35,7 +38,7 @@ function connect() {
   ws.onopen = () => {
     wsOk = true; retry = 1000; setConn(); send({type: 'audio', enabled: S.audioOn && !S.muted});
     const qp = new URLSearchParams(location.search), qf = parseFloat(qp.get('freq')), qm = qp.get('mode');
-    if (qf > 0 && !deepLinked) {           // deep link from another app: ?freq=<Hz>&mode=wfm|nfm|am
+    if (qf > 0 && !deepLinked) {           // deep link from another app: ?freq=<Hz>&mode=wfm|nfm|am|usb|lsb
       deepLinked = true;
       if (qm && MODES[qm]) send({type: 'mode', mode: qm, bandwidth_hz: MODES[qm].def});
       send({type: 'tune', freq_hz: qf});
@@ -61,6 +64,7 @@ function onState(m) {
     const h = m.hardware;
     if (h.center_hz !== S.hw.center_hz || h.sample_rate !== S.hw.sample_rate) clearWf();
     Object.assign(S.hw, h);
+    S.combined = m.combined || null;
     fillHw();
   }
   if (m.vfo) {
@@ -74,6 +78,7 @@ function onState(m) {
   const eb = $('errBox');
   eb.classList.toggle('hidden', !m.error);
   if (m.error) eb.textContent = String(m.error);
+  if (window.FMR) FMR.onState(m);
 }
 
 /* ---------- spectrum ---------- */
@@ -106,11 +111,15 @@ function onSpectrum(dv, buf) {
   if (n !== S.n) { S.n = n; S.sm = new Float32Array(n); S.pk = new Float32Array(n).fill(-200); S.first = true; prepWf(); }
   const db = new Float32Array(n);
   for (let i = 0; i < n; i++) db[i] = -130 + v[i] * 0.5;
-  for (let i = 0; i < n; i++) S.sm[i] = S.first ? db[i] : S.sm[i] * 0.55 + db[i] * 0.45;
-  S.first = false;
-  for (let i = 0; i < n; i++) S.pk[i] = Math.max(S.pk[i] - 0.25, S.sm[i]);
+  const past = window.FMR && FMR.past();           // rewind mode: the spectrum plot shows the playhead row, FMR paints the waterfall
+  if (!past) {
+    for (let i = 0; i < n; i++) S.sm[i] = S.first ? db[i] : S.sm[i] * 0.55 + db[i] * 0.45;
+    S.first = false;
+    for (let i = 0; i < n; i++) S.pk[i] = Math.max(S.pk[i] - 0.25, S.sm[i]);
+  }
   autoRange(db);
-  pushWfRow(v);
+  if (window.FMR) FMR.onLiveRow(v);
+  if (!past) pushWfRow(v);
   drawSpec();
   drawAxis();
 }
@@ -221,9 +230,12 @@ function drawAxis() {
 
 function updateVfoBox() {
   const el = $('vfo'), w = $('analyzer').clientWidth, sr = S.hw.sample_rate;
-  const bw = S.vfo.bandwidth_hz, x0 = fToX(S.vfo.freq_hz - bw / 2, w), pw = Math.max(2, bw / sr * w);
+  const bw = S.vfo.bandwidth_hz, ssb = isSsb(S.vfo.mode);
+  const lo = ssb ? (S.vfo.mode === 'usb' ? S.vfo.freq_hz : S.vfo.freq_hz - bw) : S.vfo.freq_hz - bw / 2;   // SSB: the dial frequency is the box edge
+  const x0 = fToX(lo, w), pw = Math.max(2, bw / sr * w);
   el.style.display = (x0 + pw < 0 || x0 > w) ? 'none' : 'block';
   el.style.left = x0 + 'px'; el.style.width = pw + 'px';
+  el.firstChild.style.left = ssb ? (S.vfo.mode === 'usb' ? '0%' : '100%') : '50%';
 }
 
 /* ---------- tuning ---------- */
@@ -231,10 +243,11 @@ const stepHz = () => +$('step').value;
 const snap = f => { const s = stepHz(); return Math.round(f / s) * s; };
 let tuneTimer = 0, pending = null;
 function tune(f, immediate) {
-  f = Math.round(clamp(f, 1e6, 1.8e9));
+  f = Math.round(clamp(f, 1e5, 1.8e9));
+  const edge = S.hw.sample_rate * 0.45, past = window.FMR && FMR.past();
+  if (past) f = clamp(f, S.hw.center_hz - edge, S.hw.center_hz + edge);   // the past cannot be retuned: stay inside the recorded span
   S.vfo.freq_hz = f; lastTune = Date.now();
-  const edge = S.hw.sample_rate * 0.45;
-  if (Math.abs(f - S.hw.center_hz) > edge) {          // outside the captured band: move the hardware
+  if (!past && Math.abs(f - S.hw.center_hz) > edge) {          // outside the captured band: move the hardware
     S.hw.center_hz = f - Math.round(S.hw.sample_rate * 0.1);
     send({type: 'hardware', center_hz: S.hw.center_hz}); clearWf(); fillHw();
   }
@@ -245,8 +258,19 @@ function tune(f, immediate) {
 function flushTune() { tuneTimer = 0; if (pending != null) { send({type: 'tune', freq_hz: pending}); pending = null; } }
 
 function renderDigits() {
-  const f = Math.round(S.vfo.freq_hz), s = String(f).padStart(9, '0');
+  const f = Math.round(S.vfo.freq_hz);
   const box = $('digits'); let html = '', lead = true;
+  if (isSsb(S.vfo.mode)) {                     // SSB: kHz with 1 Hz resolution (7 digits of kHz, 3 of Hz)
+    const t = String(f).padStart(10, '0');
+    for (let i = 0; i < 10; i++) {
+      if (i === 7) html += '<span class="sep">.</span>';
+      if (t[i] !== '0' || i >= 6) lead = false;
+      html += `<span class="d${lead ? ' z' : ''}" data-p="${Math.pow(10, 9 - i)}">${t[i]}</span>`;
+    }
+    box.innerHTML = html + '<span class="u">kHz</span>';
+    return;
+  }
+  const s = String(f).padStart(9, '0');
   for (let i = 0; i < 9; i++) {
     if (i === 3 || i === 6) html += '<span class="sep">.</span>';
     if (s[i] !== '0' || i >= 3) lead = false;
@@ -266,7 +290,10 @@ $('digits').addEventListener('click', e => {
 $('freqIn').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   const v = parseFloat(e.target.value.replace(',', '.'));
-  if (isFinite(v)) { tune(v * (v > 3000 ? 1 : 1e6), true); e.target.value = ''; e.target.blur(); }
+  if (isFinite(v)) {
+    const ssb = isSsb(S.vfo.mode);               // SSB: a bare number above 3000 is kHz, below it MHz
+    tune(v * (v > 3e6 ? 1 : v > 3000 ? (ssb ? 1e3 : 1) : 1e6), true); e.target.value = ''; e.target.blur();
+  }
 });
 $('stepUp').onclick = () => tune(S.vfo.freq_hz + stepHz(), true);
 $('stepDn').onclick = () => tune(S.vfo.freq_hz - stepHz(), true);
@@ -299,13 +326,13 @@ an.addEventListener('pointerup', () => { dragging = false; flushTune(); });
 an.addEventListener('pointercancel', () => { dragging = false; });
 an.addEventListener('pointerleave', () => { hoverX = -1; $('hover').style.display = 'none'; });
 an.addEventListener('dblclick', e => {
-  if (e.target.closest('.tools')) return;
+  if (e.target.closest('.tools') || (window.FMR && FMR.past())) return;
   const [x, w] = xInAn(e), f = snap(xToF(x, w));
   S.hw.center_hz = f; send({type: 'hardware', center_hz: f}); clearWf(); fillHw();
 });
 an.addEventListener('wheel', e => {
   e.preventDefault();
-  const fine = Math.max(1000, stepHz() / 10) * (e.shiftKey ? 10 : 1);
+  const fine = (isSsb(S.vfo.mode) ? Math.max(10, stepHz() / 10) : Math.max(1000, stepHz() / 10)) * (e.shiftKey ? 10 : 1);
   tune(S.vfo.freq_hz + (e.deltaY < 0 ? 1 : -1) * fine);
 }, {passive: false});
 
@@ -349,7 +376,7 @@ function fillHw() {
   $('gainV').textContent = $('gainAuto').checked ? 'auto' : (+$('gain').value).toFixed(1) + ' dB';
   const demo = /synth|demo/i.test(h.kind || '');
   const tag = $('devTag'); tag.textContent = demo ? 'Demo' : (h.name || h.kind || ''); tag.classList.toggle('demo', demo);
-  $('hwInfo').textContent = `Visible band: ${fmtMHz(lowEdge(), 3)} – ${fmtMHz(lowEdge() + h.sample_rate, 3)} MHz`;
+  $('hwInfo').textContent = `Visible band: ${fmtMHz(lowEdge(), 3)} – ${fmtMHz(lowEdge() + h.sample_rate, 3)} MHz` + (S.combined ? ` · joined: ${S.combined.join(' + ')}` : '');
 }
 $('gainAuto').onchange = () => { $('gain').disabled = $('gainAuto').checked; fillHw(); };
 $('gain').oninput = () => { $('gainV').textContent = (+$('gain').value).toFixed(1) + ' dB'; };
@@ -361,6 +388,8 @@ $('hwApply').onclick = () => {
 };
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => {
   const mode = b.dataset.mode; S.vfo.mode = mode; S.vfo.bandwidth_hz = MODES[mode].def;
+  if (isSsb(mode) && stepHz() > 1000) $('step').value = '100';        // SSB: 100 Hz steps by default
+  if (!isSsb(mode) && stepHz() < 1000) $('step').value = mode === 'wfm' ? '100000' : '12500';
   send({type: 'mode', mode, bandwidth_hz: MODES[mode].def}); fillVfo();
 });
 $('bw').onchange = () => { S.vfo.bandwidth_hz = +$('bw').value; send({type: 'mode', mode: S.vfo.mode, bandwidth_hz: S.vfo.bandwidth_hz}); updateVfoBox(); };
@@ -432,7 +461,7 @@ function renderBm() {
     const li = document.createElement('li');
     li.innerHTML = '<span class="nm"></span><span class="fq"></span><span class="md"></span><button class="x" title="Remove">×</button>';
     li.querySelector('.nm').textContent = bmLabel(b);
-    li.querySelector('.fq').textContent = fmtMHz(b.freq_hz, 3);
+    li.querySelector('.fq').textContent = isSsb(b.mode) ? (b.freq_hz / 1e3).toFixed(3) + ' k' : fmtMHz(b.freq_hz, 3);
     li.querySelector('.md').textContent = b.mode.toUpperCase();
     li.onclick = () => {
       S.vfo.mode = b.mode; S.vfo.bandwidth_hz = b.bandwidth_hz;
@@ -493,4 +522,9 @@ setTimeout(() => { if (!S.audioOn) $('audioHint').classList.remove('hidden'); },
 renderBm(); fillVfo(); fillHw(); fillSignal(); audioUi(); setConn();
 $('audioHint').classList.add('hidden');
 prepWf(); connect();
+
+/* hooks for rewind.js */
+window.FM = {S, send, tune, flushTune, snap, xToF, fToX, fitCanvas, LUT, clamp, wf, wctx, prepWf, drawSpec, drawAxis, updateVfoBox, isSsb,
+             setDragging: v => { dragging = v; }, token: TOKEN};
+if (window.FMR_INIT) window.FMR_INIT();
 })();

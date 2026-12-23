@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transmit · WebSDR</title>
+<link rel="stylesheet" href="static/tx.css">
+</head>
+<body>
+<header class="tool">
+  <div class="onair" id="onair"><span class="lamp"></span><b>ON AIR</b></div>
+  <div class="group grow">
+    <div class="lbl">Status</div>
+    <div id="statusLine" class="statusline">Idle: nothing is transmitting.</div>
+  </div>
+  <button class="stop" id="stopBtn" title="Stop transmitting now (always works)">■ STOP</button>
+  <div class="conn"><span id="devTag" class="tag hidden">demo: nothing is transmitted</span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<main class="grid">
+  <section class="left">
+    <div class="tabs" id="tabs">
+      <button data-tab="gen" class="on">Signal generator</button>
+      <button data-tab="file">IQ file player</button>
+      <button data-tab="cap">Capture</button>
+      <button data-tab="lib">Library <span id="nLib" class="badge">0</span></button>
+      <button data-tab="log">Log <span id="nLog" class="badge">0</span></button>
+      <button data-tab="help">Settings &amp; help</button>
+    </div>
+
+    <div class="pane" id="pane-gen">
+      <div class="form">
+        <label>Signal
+          <select id="fn">
+            <option value="carrier">Carrier (CW)</option>
+            <option value="tone">Single tone</option>
+            <option value="fm">FM-modulated tone / audio</option>
+            <option value="sweep">Linear sweep</option>
+          </select></label>
+        <label>Frequency <span class="inl"><input id="freq" type="text" inputmode="decimal" size="11" value="868.300"> MHz</span></label>
+        <label class="f-tone">Tone offset <span class="inl"><input id="offset" type="text" inputmode="decimal" size="8" value="100"> kHz</span></label>
+        <label class="f-fm">Deviation <span class="inl"><input id="dev" type="text" inputmode="decimal" size="6" value="5"> kHz</span></label>
+        <label class="f-fm">Audio tone <span class="inl"><input id="afreq" type="text" inputmode="decimal" size="6" value="1000"> Hz</span></label>
+        <label class="f-fm">or WAV file <select id="wav"><option value="">(test tone)</option></select></label>
+        <label class="f-sweep">Sweep from <span class="inl"><input id="sw0" type="text" inputmode="decimal" size="7" value="-500"> kHz</span></label>
+        <label class="f-sweep">to <span class="inl"><input id="sw1" type="text" inputmode="decimal" size="7" value="500"> kHz</span></label>
+        <label class="f-sweep">Sweep time <span class="inl"><input id="swT" type="text" inputmode="decimal" size="5" value="1"> s</span></label>
+        <label>Level <span class="inl"><input type="range" id="level" min="-60" max="0" step="1" value="-6"><b id="levelV" class="num">-6 dBFS</b></span></label>
+      </div>
+    </div>
+
+    <div class="pane hidden" id="pane-file">
+      <div class="form">
+        <label>Uploaded file <select id="upSel"><option value="">(none)</option></select></label>
+        <label>Upload <input type="file" id="upFile" accept=".cs8,.bin,.cu8,.cs16,.cf32,.wav"></label>
+        <label>or path on the server <input id="path" type="text" size="34" placeholder="/path/to/gpssim.bin"></label>
+        <label>Format <select id="fmt"><option value="auto">auto (from extension)</option><option value="cs8">cs8 / bin: signed 8-bit</option><option value="cu8">cu8: unsigned 8-bit</option><option value="cs16">cs16: signed 16-bit</option><option value="cf32">cf32: float 32</option></select></label>
+        <label>Frequency <span class="inl"><input id="ffreq" type="text" inputmode="decimal" size="11" value="868.300"> MHz</span></label>
+        <label>Sample rate <span class="inl"><input id="frate" type="text" inputmode="decimal" size="6" value="2.6"> MS/s</span></label>
+        <label class="chk"><input type="checkbox" id="loop"> Loop</label>
+        <div class="presets"><button class="btn" id="presetGnss" title="1575.42 MHz, 2.6 MS/s, low gain, loop">GNSS L1 simulation preset</button>
+          <span class="muted">The file comes from an external simulator (not bundled).</span></div>
+      </div>
+    </div>
+
+    <div class="pane hidden" id="pane-cap">
+      <div class="form">
+        <label>Receiver <select id="capDev"></select></label>
+        <label>Centre frequency <span class="inl"><input id="capFreq" type="text" inputmode="decimal" size="11" value="433.920"> MHz</span></label>
+        <label>Sample rate <span class="inl"><input id="capRate" type="text" inputmode="decimal" size="7" value="250"> kS/s</span>
+          <span class="muted">250, 1024, 2000, 2400… (the radio must support it)</span></label>
+        <label>Gain <span class="inl"><label class="chk"><input type="checkbox" id="capAuto" checked> auto</label>
+          <input id="capGain" type="text" inputmode="decimal" size="4" value="30" disabled> dB</span></label>
+        <label>Duration <span class="inl"><label class="chk"><input type="checkbox" id="capCont" checked> until Stop</label>
+          <input id="capDur" type="text" inputmode="decimal" size="5" value="5" disabled> s</span></label>
+        <label>Name <input id="capName" type="text" size="24" maxlength="80" placeholder="e.g. garage remote"></label>
+        <label>Note <input id="capNote" type="text" size="30" maxlength="200"></label>
+        <div class="presets"><button class="btn" id="capStart">● Start capture</button><button class="btn stopcap" id="capStop">■ Stop capture</button>
+          <span class="muted" id="capLimits"></span></div>
+        <div class="capLive" id="capLive">
+          <div class="muted" id="capInfo">Not capturing. The radio is leased exclusively while recording and released afterwards.</div>
+          <div class="smeter"><i id="capBar"></i></div>
+          <canvas id="capSpec" width="512" height="90"></canvas>
+          <div id="capDone" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane hidden" id="pane-lib">
+      <div class="libgrid">
+        <div class="libleft">
+          <div class="row pad"><b>Library</b><span class="muted" id="libDir"></span>
+            <button class="btn small" id="libRefresh">Refresh</button></div>
+          <div class="tablewrap"><table id="libTable"><thead><tr><th>Name</th><th>Centre</th><th>Rate</th><th>Length</th><th>Source</th><th></th></tr></thead><tbody></tbody></table></div>
+          <details class="pad"><summary>Import a file</summary>
+            <div class="form">
+              <label>IQ file (.cu8 .cs8 .bin .cs16 .cf32, or an FM-tab .zip) <input type="file" id="impFile"></label>
+              <label>Sidecar (.json, optional) <input type="file" id="impSide" accept=".json"></label>
+              <label>Frequency <span class="inl"><input id="impFreq" type="text" size="11" placeholder="from sidecar"> MHz</span></label>
+              <label>Sample rate <span class="inl"><input id="impRate" type="text" size="8" placeholder="from sidecar"> kS/s</span></label>
+              <label>Format <select id="impFmt"><option value="">auto</option><option>cu8</option><option>cs8</option><option>cs16</option><option>cf32</option></select></label>
+              <label>Name <input id="impName" type="text" size="20"></label>
+              <div class="presets"><button class="btn" id="impGo">Import</button><span class="muted" id="impMsg"></span></div>
+            </div>
+          </details>
+        </div>
+        <div class="libright hidden" id="libDetail">
+          <div class="row pad"><input id="dName" type="text" size="26" maxlength="80"><input id="dNote" type="text" size="30" maxlength="200" placeholder="note">
+            <button class="btn small" id="dSave">Save</button>
+            <a class="btn small" id="dDl" download>Download .cs8</a><a class="btn small" id="dDlJson" download>.json</a>
+            <button class="btn small" id="dDel">Delete</button></div>
+          <div class="muted pad" id="dMeta"></div>
+          <div class="pad"><div class="lbl">Power over time <span class="muted">(drag to select a part)</span></div>
+            <div class="cwrap"><canvas id="pwr" width="720" height="110"></canvas></div>
+            <div class="lbl">Spectrogram</div>
+            <canvas id="spg" width="720" height="150" class="spg"></canvas></div>
+          <div class="row pad">Selection <input id="selA" type="text" size="8"> – <input id="selB" type="text" size="8"> ms
+            <button class="btn small" id="trimBtn">Save selection as new capture</button></div>
+          <div class="row pad">Auto-trim: threshold <input id="atThr" type="text" size="3" value="10"> dB above noise, margin
+            <input id="atMar" type="text" size="3" value="2"> ms <button class="btn small" id="atFind">Find burst</button>
+            <button class="btn small" id="atSave">Auto-trim and save</button></div>
+          <div class="form replay">
+            <div class="presets"><b>Replay</b><span class="muted">Pick the options, then confirm below and press TRANSMIT.</span></div>
+            <label>Frequency <span class="inl"><input id="rFreq" type="text" size="11"> MHz</span></label>
+            <label>Frequency offset <span class="inl"><input id="rOff" type="text" size="7" value="0"> kHz</span></label>
+            <label>Repeats <select id="rMode"><option value="once">once</option><option value="n">N times</option><option value="loop">loop</option></select>
+              <span class="inl"><input id="rN" type="text" size="4" value="3"> times</span></label>
+            <label>Gap between repeats <span class="inl"><input id="rGap" type="text" size="6" value="100"> ms</span></label>
+            <label>Amplitude <span class="inl"><input type="range" id="rAmp" min="0.1" max="2" step="0.05" value="1"><b id="rAmpV" class="num">1.00×</b></span></label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane hidden" id="pane-log">
+      <div class="row pad"><a class="btn small" href="api/log.csv" download>Export CSV</a><button class="btn small" id="logRefresh">Refresh</button>
+        <span class="muted">Local, append-only: <span id="dataDir"></span></span></div>
+      <div class="tablewrap"><table id="logTable"><thead><tr><th>#</th><th>Start</th><th>Stop</th><th>Dur.</th><th>Frequency</th><th>Function</th><th>Parameters</th><th>End</th></tr></thead><tbody></tbody></table></div>
+    </div>
+
+    <div class="pane hidden" id="pane-help"><div class="pad help">
+      <h3>Settings</h3>
+      <label class="chk"><input type="checkbox" id="licence"> I hold an amateur radio licence</label>
+      <label>Callsign (optional) <input id="callsign" type="text" size="10" maxlength="20"></label>
+      <p class="muted">Remembered in this computer's settings file. It unlocks the amateur bands only (HF 160-10 m, 6 m, 4 m, 2 m, 70 cm, 23 cm, 13 cm).</p>
+      <label>Capture limit, size <span class="inl"><input id="limMb" type="text" size="6"> MB</span></label>
+      <label>Capture limit, duration <span class="inl"><input id="limS" type="text" size="6"> s</span></label>
+      <p class="muted">A capture stops by itself at the first of these limits, so it cannot fill the disk.</p>
+      <h3>How it works</h3>
+      <ul>
+        <li>Nothing transmits until you press <b>TRANSMIT</b>; <b>STOP</b> is always available and also runs when you leave the app or another app takes the radio.</li>
+        <li>The HackRF is half-duplex: while you transmit it is leased exclusively, so no receiving app can use it.</li>
+        <li>Outside amateur bands you confirm that you have checked your country's legislation; in the GNSS bands you must also confirm a <b>conducted test</b> (cable and attenuator, not radiated).</li>
+        <li>Defaults are conservative: TX gain 0 dB, RF amplifier off. Every transmission is written to the log.</li>
+      </ul>
+      <p class="muted">Documentation: docs/tx.md. Nothing here was exercised with a real radio.</p>
+    </div></div>
+  </section>
+
+  <aside class="side">
+    <div class="card">
+      <div class="lbl">Receiver</div>
+      <select id="devSel"></select>
+      <div class="muted" id="devNote"></div>
+    </div>
+    <div class="card">
+      <div class="lbl">Output</div>
+      <label>TX gain <span class="inl"><input type="range" id="gain" min="0" max="47" step="1" value="0"><b id="gainV" class="num">0 dB</b></span></label>
+      <label class="chk"><input type="checkbox" id="amp"> RF amplifier (+14 dB)</label>
+      <label>Duration
+        <span class="inl"><label class="chk"><input type="checkbox" id="cont" checked> continuous</label>
+        <input id="dur" type="text" inputmode="decimal" size="5" value="10" disabled> s</span></label>
+    </div>
+    <div class="card gate" id="gate">
+      <div class="lbl">Confirmations</div>
+      <div id="gateBody" class="muted">…</div>
+    </div>
+    <div class="msg hidden" id="msg"></div>
+    <button class="txbtn" id="txBtn">▶ TRANSMIT</button>
+    <div class="live hidden" id="live"></div>
+  </aside>
+</main>
+<script src="static/tx.js"></script>
+</body>
+</html>

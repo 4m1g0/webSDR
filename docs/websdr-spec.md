@@ -62,6 +62,7 @@ class SdrApp:
 * `GET /api/apps` -> `[{"id","title","icon","description","running":bool,"active":bool,"status":{...}}]` (`active` = owns the device)
 * `POST /api/apps/<id>/activate` (JSON cfg) / `POST /api/apps/<id>/deactivate`
 * `GET /api/device` -> `manager.info()`
+* `POST /mcp` -> MCP server for AI assistants (`websdr/mcp/`, `docs/mcp.md`); `GET/POST /api/mcp` -> state and switch of its panel
 * each app mounted with `app.add_subapp("/<id>/", app.subapp())`
 * token auth as in tetra_sdr/web/server.py (query `?token=` or cookie `tetra_token`), enforced in ONE middleware on the shell;
   sub-apps must not do their own token check when mounted. Refuse non-loopback host without token (generate + print URL).
@@ -82,8 +83,8 @@ Server -> client JSON
 ```
 {"type":"state",
  "hardware":{"center_hz":float,"sample_rate":int,"gain":float|null,"ppm":int,"kind":"rtl|synthetic","name":str},
- "vfo":{"freq_hz":float,"mode":"wfm|nfm|am","bandwidth_hz":int,"squelch_db":float|null,"deemph_us":50|75|0},
- "signal":{"level_db":float,"stereo":bool},"clients":int,"error":str|null}
+ "vfo":{"freq_hz":float,"mode":"wfm|nfm|am|usb|lsb","bandwidth_hz":int,"squelch_db":float|null,"deemph_us":50|75|0},
+ "signal":{"level_db":float,"stereo":bool},"clients":int,"error":str|null,"rewind":{...}}   # "rewind": see docs/fm.md
 ```
 Binary (first byte = type)
 ```
@@ -96,7 +97,7 @@ Client -> server JSON
 {"type":"tune","freq_hz":F}                        # this client's VFO; if F is outside the captured span the hardware retunes
                                                    # (center = F + 25% of sample_rate, keeps F off the DC spike) -> affects everyone
 {"type":"hardware","center_hz":F?,"sample_rate":R?,"gain":G|null?,"ppm":P?}   # shared hardware settings, any subset
-{"type":"mode","mode":"wfm|nfm|am","bandwidth_hz":int?}   # defaults wfm 200000, nfm 12500, am 10000
+{"type":"mode","mode":"wfm|nfm|am|usb|lsb","bandwidth_hz":int?}   # defaults wfm 200000, nfm 12500, am 10000, usb/lsb 2400
 {"type":"squelch","db":float|null}   {"type":"deemph","us":50|75|0}   {"type":"audio","enabled":bool}
 ```
 Allowed sample rates: 1024000, 1920000, 2400000 (default 2400000). Default center 100.0e6, VFO 100.0e6 wfm, gain auto.
@@ -107,7 +108,8 @@ The FM app activates lazily on the first ws connection (`manager.acquire`), deac
 
 DSP (fm): WFM = mix -> lowpass/decimate to ~240 kHz -> quadrature discriminator -> optional stereo (19 kHz pilot, 38 kHz DSB
 L-R; fall back to mono if pilot weak) -> de-emphasis -> resample to 48 kHz (low-pass ~15 kHz). NFM = same with narrow channel
-filter, 16 kHz-class audio resampled to 48 kHz, squelch from out-of-band noise or signal power. AM = envelope. All blocks are
+filter, 16 kHz-class audio resampled to 48 kHz, squelch from out-of-band noise or signal power. AM = envelope. USB/LSB =
+phase method: one-sided complex band-pass (300 Hz .. bandwidth) at the dial frequency, real part, block AGC. All blocks are
 stateful across calls (filter states, oscillator phase) so there are no clicks at block boundaries. Signal level = channel power dBFS.
 
 ## FM / shell UI (ui)

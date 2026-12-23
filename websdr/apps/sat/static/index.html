@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satellites · WebSDR</title>
+<link rel="stylesheet" href="../static/map.css">
+<link rel="stylesheet" href="static/sat.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">My position <span class="info" title="Stored only in this browser (localStorage) and sent only to this WebSDR server, never to any other service. There is no default position.">ⓘ</span></div>
+    <div class="row">
+      <input id="obsLat" type="text" size="8" placeholder="lat °N" inputmode="decimal" title="Latitude, degrees north (negative = south)">
+      <input id="obsLon" type="text" size="8" placeholder="lon °E" inputmode="decimal" title="Longitude, degrees east (negative = west)">
+      <input id="obsAlt" type="text" size="5" placeholder="alt m" inputmode="decimal" title="Altitude above sea level, metres">
+      <button class="btn small" id="obsGeo" title="Ask the browser for its location">Use my location</button>
+      <button class="btn small" id="obsPick" title="Click a point on the map to set your position">Pick on map</button>
+      <button class="btn small" id="obsClr" title="Forget the position">✕</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Orbital data (CelesTrak)</div>
+    <div class="row"><span id="tleTxt" class="muted">—</span>
+      <button class="btn small" id="tleRef" title="Download fresh TLEs (CelesTrak allows at most one update every 2 h)">Update</button>
+      <button class="btn small" id="tlePaste" title="Paste or upload TLEs when offline">Paste / file…</button></div>
+  </div>
+  <div class="group">
+    <div class="lbl">Scheduler</div>
+    <div class="row">
+      <label class="chk" title="Record and decode every pass above the minimum elevation, without touching anything"><input type="checkbox" id="autoOn"> Auto-record passes</label>
+      <span class="muted">≥</span><input id="autoEl" type="number" min="0" max="85" step="1" value="25" style="width:52px" title="Minimum maximum-elevation of a pass to record"><span class="muted">°</span>
+      <details class="opts"><summary title="More options">⚙</summary><div class="pop">
+        <label class="chk"><input type="checkbox" id="optAudio" checked> Keep the audio (WAV)</label>
+        <label class="chk"><input type="checkbox" id="optIq"> Keep baseband IQ (about 0.8 MB/s!)</label>
+        <label class="chk"><input type="checkbox" id="optPre" checked> Take the receiver from other apps</label>
+        <label class="chk">List passes from <input id="listEl" type="number" min="0" max="80" value="10" style="width:48px">°</label>
+      </div></details>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Map</div>
+    <label class="tl"><input type="checkbox" id="tilesOn" checked> OSM tiles</label>
+  </div>
+  <div class="group meter">
+    <div class="lbl">Receiver</div>
+    <div class="smeter"><i id="sigBar"></i></div>
+    <div class="muted" id="rxTxt">idle (no receiver held)</div>
+  </div>
+  <div class="conn"><span id="clockTag" class="tag hidden"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+<div id="demoHint" class="banner demo hidden"></div>
+
+<main class="grid">
+  <section class="left">
+    <div class="mapwrap"><div id="map"></div><div id="mapMsg" class="mapmsg hidden"></div></div>
+    <div class="passbox">
+      <div class="bar"><b>Next passes</b><span id="nextTxt" class="muted"></span><span class="muted" id="passNote"></span></div>
+      <div class="tablewrap"><table id="passTbl"><thead><tr><th>Satellite</th><th>AOS</th><th>LOS</th><th>Dur.</th><th>Max el.</th><th>Freq.</th><th></th></tr></thead><tbody></tbody></table>
+        <div id="passEmpty" class="empty">Enter your position to list passes.</div></div>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="card">
+      <div class="bar"><b id="selTitle">Sky view</b><span class="muted" id="selSub"></span></div>
+      <canvas id="sky" width="320" height="320"></canvas>
+      <div class="live" id="liveBox">
+        <div><span class="k">Azimuth</span><b id="lvAz" class="num">—</b></div>
+        <div><span class="k">Elevation</span><b id="lvEl" class="num">—</b></div>
+        <div><span class="k">Range</span><b id="lvRng" class="num">—</b></div>
+        <div><span class="k">Doppler</span><b id="lvDop" class="num">—</b></div>
+        <div class="wide"><span class="k">Tune to</span><b id="lvFreq" class="num">—</b></div>
+      </div>
+      <canvas id="dopp" width="320" height="64" title="Doppler shift over the pass"></canvas>
+      <div class="muted" id="antNote"></div>
+    </div>
+    <div class="card">
+      <div class="bar"><b>Reception</b><span class="muted" id="decStatus"></span></div>
+      <div class="ctl">
+        <select id="decSel" title="Decoder"></select>
+        <select id="modeSel" title="SSTV mode (auto = from the VIS header)"></select>
+        <button class="btn small" id="listenBtn" title="Tune the selected satellite now, following the Doppler shift">Listen now</button>
+        <button class="btn small" id="stopBtn" disabled>Stop</button>
+      </div>
+      <div class="ctl"><input id="freqIn" class="freqin" type="text" size="9" inputmode="decimal" title="Manual frequency (MHz), no Doppler tracking"> <span class="muted">MHz</span>
+        <button class="btn small" id="freqBtn" title="Receive this frequency without orbit tracking">Receive frequency</button></div>
+      <div class="imgwrap"><canvas id="live"></canvas><div id="liveEmpty" class="empty">No image yet. In demo mode a synthetic satellite is received automatically: see the notice at the top.</div></div>
+    </div>
+    <div class="card">
+      <div class="bar"><b>Gallery</b><span class="muted" id="galCount"></span></div>
+      <div id="gallery" class="gallery"></div>
+    </div>
+    <details class="card sats"><summary><b>Satellites</b> <span class="muted">frequencies, decoders, notes</span></summary><div id="satList"></div></details>
+  </aside>
+</main>
+
+<dialog id="tleDlg"><form method="dialog">
+  <h3>Orbital elements (TLE)</h3>
+  <p class="muted">Paste 2-line or 3-line TLEs (or CelesTrak JSON). Useful offline: get them elsewhere and paste them here.</p>
+  <textarea id="tleText" rows="8" spellcheck="false" placeholder="ISS (ZARYA)&#10;1 25544U 98067A   ...&#10;2 25544  51.6400 ..."></textarea>
+  <div class="row"><input type="file" id="tleFile" accept=".txt,.tle,.json,text/plain"><span style="flex:1"></span>
+    <button class="btn" value="cancel">Cancel</button><button class="btn on" id="tleOk" value="ok">Use these</button></div>
+</form></dialog>
+<dialog id="imgDlg"><div class="viewer"><div class="row"><b id="vTitle"></b><span style="flex:1"></span><a class="btn small" id="vDl" download>Download</a>
+  <button class="btn small bad" id="vDel">Delete</button><button class="btn small" id="vClose">Close</button></div>
+  <div class="muted" id="vMeta"></div><div id="vExtra" class="row"></div><img id="vImg" alt="decoded image"></div></dialog>
+
+<script src="../static/map.js"></script>
+<script src="static/sat.js"></script>
+</body>
+</html>

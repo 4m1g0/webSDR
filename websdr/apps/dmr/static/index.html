@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DMR · WebSDR</title>
+<link rel="stylesheet" href="static/dmr.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Channel</div>
+    <div class="row">
+      <button class="btn small" id="down" title="12.5 kHz down" aria-label="12.5 kHz down">◀</button>
+      <input id="freq" class="freqin" type="text" inputmode="decimal" size="10" title="Channel frequency in MHz (Enter to apply)" aria-label="Channel frequency in MHz">
+      <span class="muted">MHz</span>
+      <button class="btn small" id="up" title="12.5 kHz up" aria-label="12.5 kHz up">▶</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="row"><label class="muted"><input type="checkbox" id="gainAuto" checked> auto</label>
+    <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled aria-label="Gain in dB"><b id="gainV" class="num">auto</b></span>
+  </div>
+  <div class="group meter">
+    <div class="lbl">Signal <span class="led" id="syncDot"></span> <span id="syncTxt" class="muted">no sync</span></div>
+    <div class="smeter"><i id="sigBar"></i></div>
+    <div class="muted"><span id="lvl" class="num">—</span> dBFS · offset <span id="offs" class="num">—</span> Hz</div>
+  </div>
+  <div class="group quality">
+    <div class="lbl">Quality</div>
+    <div class="row">
+      <span class="q" title="Colour code of the repeater"><small>CC</small><b id="cc">—</b></span>
+      <span class="q" title="Bit errors found by the error correction"><small>BER</small><b id="ber">—</b></span>
+      <span class="q" title="Modulation error ratio: how clean the four symbol levels are"><small>MER</small><b id="mer">—</b></span>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Voice</div>
+    <div class="row">
+      <button class="btn small" id="audioBtn">🔈 Listen</button>
+      <select id="slotSel" title="Time slot to listen to" aria-label="Time slot to listen to"><option value="0">both slots</option><option value="1">slot 1</option><option value="2">slot 2</option></select>
+      <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7" title="Volume" aria-label="Volume">
+    </div>
+  </div>
+  <div class="conn"><span class="tag demo hidden" id="demo">DEMO</span><span id="connTxt">connecting…</span><span class="dot" id="connDot"></span></div>
+</header>
+<div class="banner err hidden" id="err" role="alert"><span id="errTxt"></span> <button class="btn small" id="resume">Take the receiver</button></div>
+<div class="banner err hidden" id="note" role="alert"></div>
+
+<main class="grid">
+  <div class="left">
+    <div class="box specbox"><canvas id="spec" title="Click to tune"></canvas><div class="tip hidden" id="tip"></div></div>
+    <div class="slots" id="slots"></div>
+    <div class="muted hidden" id="voiceNote"></div>
+    <div class="box calls">
+      <div class="bar"><b>Calls</b><span class="badge" id="nCalls">0</span>
+        <input type="text" id="filter" placeholder="Filter by number, alias, talkgroup…" aria-label="Filter calls">
+        <select id="fSlot" aria-label="Slot filter"><option value="0">both slots</option><option value="1">slot 1</option><option value="2">slot 2</option></select>
+        <a class="btn small" id="csv" title="Download the call history">CSV</a><button class="btn small" id="clear" title="Empty the history of every viewer">Clear</button></div>
+      <div class="scroll"><table><thead><tr><th>Time</th><th>Slot</th><th>To</th><th>From</th><th>Alias</th><th>Length</th><th></th><th>Level</th><th>BER</th></tr></thead><tbody id="rows"></tbody></table>
+      <div class="pad muted hidden" id="noCalls"></div></div>
+    </div>
+  </div>
+  <div class="box side">
+    <div class="tabs" role="tablist"><button id="tabMsg" class="on" role="tab">Messages <span class="badge" id="nMsg">0</span></button><button id="tabEv" role="tab">Event log <span class="badge" id="nEv">0</span></button></div>
+    <div class="scroll" id="msgs"></div>
+    <div class="scroll log hidden" id="events"></div>
+    <div class="bar foot muted" id="site"></div>
+  </div>
+</main>
+<script src="static/dmr.js"></script>
+</body>
+</html>

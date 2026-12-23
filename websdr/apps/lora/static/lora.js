@@ -25,6 +25,7 @@ const PRESETS = [
   {n: 'Meshtastic LongFast · 869.525 (250k SF11)', f: 869.525e6, bw: 250000, sf: 11},
   {n: 'Custom', f: null},
 ];
+let GROUPS = [{id: 'EU868', name: 'EU863-870 · 8 channels', channels: []}];       // the rest comes from the server
 const EU868 = [868.1e6, 868.3e6, 868.5e6, 867.1e6, 867.3e6, 867.5e6, 867.7e6, 867.9e6, 869.525e6];
 
 /* ---------- WebSocket ---------- */
@@ -40,6 +41,7 @@ function connect() {
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => {
     wsOk = true; retry = 1000; setConn();
+    window.dispatchEvent(new CustomEvent('lora-open'));
     const qf = parseFloat(new URLSearchParams(location.search).get('freq'));   // deep link from the analyzer: ?freq=<Hz>
     if (qf > 0 && !window.__deepLinked) { window.__deepLinked = true; send({type: 'channel', freq_hz: qf}); }
   };
@@ -58,6 +60,7 @@ function setConn() {
   $('connText').textContent = wsOk ? 'Connected' : 'Reconnecting…';
 }
 function onMsg(m) {
+  window.dispatchEvent(new CustomEvent('lora-msg', {detail: m}));
   switch (m.type) {
     case 'state': onState(m); break;
     case 'packet': onPacket(m); break;
@@ -82,12 +85,13 @@ function onState(m) {
   Object.assign(S.hw, m.hardware);
   const prev = S.ch.bw;
   Object.assign(S.ch, m.channel);
+  S.multi = m.multi || null;
   S.stats = m.stats || {};
   if (m.error) showErr(m.error); else if ($('errBox').dataset.keep !== '1') showErr('');
   if (prev !== S.ch.bw) clearC();
   fillControls();
   fillStats();
-  updateChBox();
+  updateChBox(); fillMulti();
 }
 function fillControls() {
   const act = document.activeElement;
@@ -96,7 +100,9 @@ function fillControls() {
   if (act !== $('sfSel')) $('sfSel').value = String(S.ch.sf);
   if (act !== $('syncIn')) $('syncIn').value = S.ch.sync_word == null ? '' : '0x' + S.ch.sync_word.toString(16).toUpperCase().padStart(2, '0');
   const pr = PRESETS.findIndex(p => p.f === Math.round(S.ch.freq_hz) && p.bw === S.ch.bw);
-  if (act !== $('preset')) $('preset').value = String(pr >= 0 ? pr : PRESETS.length - 1);
+  if (act !== $('preset')) $('preset').value = S.multi ? (S.multi.plan ? 'g:' + S.multi.plan : String(PRESETS.length - 1)) : String(pr >= 0 ? pr : PRESETS.length - 1);
+  document.querySelectorAll('#bwSeg button').forEach(b => { b.disabled = !!S.multi && b.dataset.bw !== '125000'; });
+  $('freqIn').disabled = !!S.multi;
   if (act !== $('hwCenter')) $('hwCenter').value = fmtMHz(S.hw.center_hz, 4);
   if (act !== $('hwRate')) $('hwRate').value = String(S.hw.sample_rate);
   if (act !== $('hwPpm')) $('hwPpm').value = S.hw.ppm;
@@ -168,7 +174,7 @@ function onSpectrum(dv, buf) {
   const center = dv.getFloat64(1, true), sr = dv.getFloat32(9, true), n = dv.getUint16(13, true);
   if (!n || buf.byteLength < 15 + n) return;
   if (Math.abs(center - S.hw.center_hz) > 1 || Math.abs(sr - S.hw.sample_rate) > 1) {
-    S.hw.center_hz = center; S.hw.sample_rate = sr; clearWf(); updateChBox();
+    S.hw.center_hz = center; S.hw.sample_rate = sr; clearWf(); updateChBox(); fillMulti();
   }
   const v = new Uint8Array(buf, 15, n);
   if (n !== S.n) { S.n = n; S.sm = new Float32Array(n); S.first = true; prepWf(); }
@@ -252,6 +258,32 @@ function updateChBox() {
   el.style.left = x0 + 'px'; el.style.width = pw + 'px';
 }
 
+/* ---------- all the channels of a plan at once ---------- */
+function setMulti(plan) { send({type: 'multi', plan, direction: $('mDir').value}); }
+function fillMulti() {
+  const m = S.multi, w = $('analyzer').clientWidth, layer = $('chmulti');
+  $('multiCard').classList.toggle('hidden', !m); $('allBtn').classList.toggle('on', !!m);
+  $('allBtn').textContent = m ? 'Back to one channel' : 'All EU868 channels';
+  if (!m) { layer.innerHTML = ''; $('mChans').innerHTML = ''; return; }
+  if (document.activeElement !== $('mDir')) $('mDir').value = m.direction;
+  $('mFollow').checked = m.follow;
+  const now = Date.now() / 1000, box = $('mChans');
+  if (box.children.length !== m.channels.length) box.innerHTML = m.channels.map(() => '<button class="mch"><b></b><span></span><i></i></button>').join('');
+  if (layer.children.length !== m.channels.length) layer.innerHTML = m.channels.map(() => '<i></i>').join('');
+  m.channels.forEach((c, i) => {
+    const b = box.children[i], l = layer.children[i], rx = c.receiving_sf, cls = rx ? ' rx' : c.last && now - c.last.t < 3 ? ' fresh' : '';
+    b.className = 'mch' + cls + (c.freq_hz === S.ch.freq_hz ? ' sel' : '') + (c.in_span ? '' : ' out'); b.dataset.f = c.freq_hz;
+    b.children[0].textContent = fmtMHz(c.freq_hz, c.freq_hz % 1e5 ? 3 : 1);
+    b.children[1].textContent = !c.in_span ? 'outside' : rx ? 'SF' + rx + ' …' : c.last ? `SF${c.last.sf} · ${c.last.snr_db.toFixed(0)} dB` : 'listening';
+    b.children[2].textContent = c.frames;
+    l.className = cls; l.style.left = fToX(c.freq_hz - S.ch.bw / 2, w) + 'px'; l.style.width = Math.max(2, S.ch.bw / S.hw.sample_rate * w) + 'px';
+  });
+}
+$('mChans').onclick = e => { const b = e.target.closest('.mch'); if (b) send({type: 'focus', freq_hz: +b.dataset.f}); };
+$('mFollow').onchange = () => send({type: 'focus', follow: $('mFollow').checked});
+$('mDir').onchange = () => { $('mDir').blur(); if (S.multi) send({type: 'multi', plan: S.multi.plan, channels: S.multi.plan ? null : S.multi.channels.map(c => c.freq_hz), direction: $('mDir').value, follow: S.multi.follow}); };
+$('allBtn').onclick = () => setMulti(S.multi ? null : 'EU868');
+
 /* ---------- channel: changes from the UI ---------- */
 function setChannel(f, bw, immediate) {
   if (f != null) { S.ch.freq_hz = Math.round(f); $('freqIn').value = fmtMHz(S.ch.freq_hz, 4); }
@@ -264,25 +296,38 @@ const an = $('analyzer');
 const xInAn = e => { const r = an.getBoundingClientRect(); return [e.clientX - r.left, r.width]; };
 an.addEventListener('pointerdown', e => {
   if (e.target.closest('.tools')) return;
+  const [x, w] = xInAn(e);
+  if (S.multi) { send({type: 'focus', freq_hz: xToF(x, w)}); return; }          // the nearest of the channels
   dragging = true; an.setPointerCapture(e.pointerId);
-  const [x, w] = xInAn(e); setChannel(Math.round(xToF(x, w) / 1000) * 1000);
+  setChannel(Math.round(xToF(x, w) / 1000) * 1000);
 });
 an.addEventListener('pointermove', e => {
   const [x, w] = xInAn(e); hoverX = x;
   const h = $('hover'); h.style.display = 'block'; h.textContent = fmtMHz(xToF(x, w), 4) + ' MHz';
   if (dragging) setChannel(Math.round(xToF(x, w) / 1000) * 1000);
 });
-an.addEventListener('pointerup', e => { dragging = false; setChannel(null, null, true); });
+an.addEventListener('pointerup', e => { if (!dragging) return; dragging = false; setChannel(null, null, true); });
 an.addEventListener('pointerleave', () => { hoverX = -1; $('hover').style.display = 'none'; });
 an.addEventListener('wheel', e => {
   e.preventDefault();
+  if (S.multi) return;
   setChannel(S.ch.freq_hz + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 25000 : 2500));
 }, {passive: false});
 
-$('preset').innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p.n}</option>`).join('');
+function fillPresets() {
+  const v = $('preset').value;
+  $('preset').innerHTML = `<optgroup label="All channels at once">${GROUPS.map(g => `<option value="g:${g.id}">${g.name}</option>`).join('')}</optgroup>` +
+    `<optgroup label="One channel">${PRESETS.map((p, i) => `<option value="${i}">${p.n}</option>`).join('')}</optgroup>`;
+  if (v) $('preset').value = v;
+}
+fillPresets();
+fetch('api/debug/presets' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : '')).then(r => r.json()).then(p => { GROUPS = p.groups; fillPresets(); fillControls(); }).catch(() => {});
 $('preset').onchange = () => {
-  const p = PRESETS[+$('preset').value];
-  if (p.f == null) { $('freqIn').focus(); $('freqIn').select(); return; }
+  const v = $('preset').value;
+  $('preset').blur();
+  if (v.startsWith('g:')) { setMulti(v.slice(2)); return; }
+  const p = PRESETS[+v];
+  if (p.f == null) { if (S.multi) setMulti(null); $('freqIn').disabled = false; $('freqIn').focus(); $('freqIn').select(); return; }
   setChannel(p.f, p.bw, true);
   if (p.sf) send({type: 'sf', sf: p.sf});
 };
@@ -407,7 +452,7 @@ const f1 = (v, d = 1) => v == null ? '—' : (+v).toFixed(d);
 function rowHtml(p) {
   const d = p.decoded;
   const crc = !d || !d.header_ok ? '<span class="dim">—</span>' : d.crc_ok === true ? '<span class="ok">✓</span>' : d.crc_ok === false ? '<span class="bad">✗</span>' : '<span class="dim">no CRC</span>';
-  return `<td>${fmtTime(p.t)}</td><td>${fmtMHz(p.freq_hz, 3)}</td><td>${p.bw / 1000}</td><td>${p.sf}</td><td>${f1(p.snr_db)} dB</td>` +
+  return `<td>${fmtTime(p.t)}</td><td>${fmtMHz(p.freq_hz, 3)}${p.iq_inverted ? ' <span title="inverted IQ: from a gateway">↓</span>' : ''}</td><td>${p.bw / 1000}</td><td>${p.sf}</td><td>${f1(p.snr_db)} dB</td>` +
     `<td>${f1(p.rssi_dbfs)} dBFS</td><td>${f1(p.cfo_hz / 1000, 2)} kHz</td><td>${f1(p.airtime_ms)} ms</td><td>${d && d.header_ok ? d.length : '—'}</td><td>${crc}</td><td class="ct">${summary(p)}</td>`;
 }
 function onPacket(p) {
@@ -514,7 +559,7 @@ function drawSymPlot() {
   hx.fillStyle = '#4cc2ff';
   bins.forEach((c, i) => { const bh = c / mx * (h2 - 18); hx.fillRect(4 + i * bw, h2 - 4 - bh, Math.max(1, bw - 1), bh); });
 }
-window.addEventListener('resize', () => { updateChBox(); drawSymPlot(); });
+window.addEventListener('resize', () => { updateChBox(); fillMulti(); drawSymPlot(); });
 
 /* ---------- tools ---------- */
 $('probeBtn').onclick = () => { $('probeMsg').textContent = 'analyzing…'; $('probeOut').innerHTML = ''; send({type: 'probe_bw'}); };

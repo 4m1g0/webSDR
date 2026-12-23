@@ -280,7 +280,9 @@ function initMap() {
     const m = $('mapMsg'); m.textContent = 'Could not load the map component (../static/map.js).'; m.classList.remove('hidden');
     return;
   }
-  map = new WsdrMap($('map'), {center: [40.4, -3.7], zoom: 6, tiles: true, home: S.home, rings: [25, 50, 100]});
+  map = new WsdrMap($('map'), {center: [40.4, -3.7], zoom: 6, tiles: WsdrMap.tilesPref(), home: S.home, rings: [25, 50, 100]});
+  WsdrMap.bindTiles(map, $('optTiles'));
+  WsdrMap.bindPick(map, $('homePick'), at => setHome(at.lat, at.lon));
   map.on('select', id => { if (id === '__home') return; select(id, false); setTab('detail'); });
   const stop = () => { S.autoFit = false; };
   $('map').addEventListener('pointerdown', stop); $('map').addEventListener('wheel', stop, {passive: true});
@@ -428,7 +430,6 @@ function init() {
   };
   $('clearBtn').onclick = () => { if (confirm('Clear packets, stations and messages?')) send({type: 'clear'}); };
   $('fitBtn').onclick = () => { if (map) map.fitMarkers(); };
-  $('optTiles').onchange = () => map && map.setTiles($('optTiles').checked);
   $('optTracks').onchange = $('optLabels').onchange = () => { S.mapDirty = true; syncMap(); };
   $('chips').innerHTML = GROUPS.map(([k, n]) => `<span class="chip on t-${k}" data-k="${k}">${n}</span>`).join('');
   $('chips').onclick = e => {

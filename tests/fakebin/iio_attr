@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "iio_attr $*" >> "$FAKE_LOG"

@@ -38,7 +38,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from ...device import DeviceError
+from ...device import DeviceError, TuningRefused
 from ..base import SdrApp
 from ..fm.dsp import AUDIO_RATE
 from .ax25 import parse_frame, tnc2
@@ -135,7 +135,7 @@ class AprsApp(SdrApp):
                 self.hw["gain"] = gain
             if ppm is not None:
                 self.hw["ppm"] = int(ppm)
-            await self.manager.acquire(self)
+            await self.manager.acquire(self, freq_hz=self.hw["center_hz"])
             dev = self.manager.new_device()
             hw = self.hw
             try:
@@ -174,6 +174,9 @@ class AprsApp(SdrApp):
         if self.clients and not self.error:
             self.error = "The dongle is being used by another application"
         self._broadcast_state()
+
+    def share_need(self, slot):
+        return self.hw["center_hz"], self.hw["sample_rate"], 2 * abs(self.ch["freq_hz"] - self.hw["center_hz"]) + 60e3
 
     def status(self) -> dict:
         return {"running": self._running, "clients": len(self.clients), "error": self.error,
@@ -414,12 +417,20 @@ class AprsApp(SdrApp):
             raise ValueError("freq_hz out of range")
         if not 6000.0 <= bw <= 40000.0:
             raise ValueError("bw must be 6000..40000 Hz")
+        old = dict(ch)
         ch["freq_hz"], ch["bw"] = f, bw
         if "afc" in msg:
             ch["afc"] = bool(msg["afc"])
         fs, center = self.hw["sample_rate"], self.hw["center_hz"]
         if abs(f - center) > USABLE_SPAN * fs - bw / 2:
-            await self._hardware({"center_hz": f + 0.25 * fs})
+            try:
+                await self._hardware({"center_hz": f + 0.25 * fs})
+            except TuningRefused:                    # shared receiver: go on with the channel we had
+                ch.update(old)
+                with self._dsp_lock:
+                    self._rebuild()
+                self._broadcast_state()
+                raise
         else:
             with self._dsp_lock:
                 self._rebuild()

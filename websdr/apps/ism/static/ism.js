@@ -115,6 +115,10 @@ function renderDevices() {
     if (f.battery_ok != null) ex.push(`<span class="badge ${f.battery_ok ? 'ok' : 'bad'}">${f.battery_ok ? 'battery OK' : 'battery low'}</span>`);
     if (f.pressure_hPa != null) ex.push(f.pressure_hPa + ' hPa');
     if (f.data) ex.push('data ' + f.data); if (f.tristate) ex.push('tri-state ' + f.tristate);
+    const shown = new Set(['temperature_C', 'humidity', 'battery_ok', 'pressure_hPa', 'code', 'data', 'tristate', 'mic', 'test']);
+    const more = Object.entries(f).filter(([k, v]) => !shown.has(k) && v !== null && v !== undefined && v !== '');
+    for (const [k, v] of more.slice(0, 10)) ex.push(`<span class="kv">${k.replace(/_/g, ' ')} ${typeof v === 'number' && !Number.isInteger(v) ? +v.toFixed(2) : v}</span>`);
+    if (more.length > 10) ex.push(`+${more.length - 10} more`);
     el.querySelector('.extra').innerHTML = ex.join(' ');
     el.querySelector('.foot').textContent = `${ago(d.last_seen)} ago · ${d.count} readings · ${d.repeats} frames · ${d.rssi_db} dBFS`;
     el.dataset.t = d.last_seen;
@@ -157,6 +161,16 @@ function renderUnknown() {
   document.querySelectorAll('.unkitem').forEach(el => el.onclick = () => selectBurst(+el.dataset.id));
 }
 function selectBurst(id) { selBurst = id; renderUnknown(); $('tryOut').innerHTML = ''; send({ type: 'get_burst', id }); }
+$('btnToTx').onclick = async () => {
+  if (selBurst == null) return;
+  const b = $('btnToTx'); b.disabled = true;
+  try {
+    const r = await fetch(`api/bursts/${selBurst}/send-to-tx`, { method: 'POST' });
+    const j = await r.json();
+    b.textContent = r.ok ? 'Saved in the Transmit library ✓' : (j.error || 'Failed');
+  } catch (e) { b.textContent = 'Failed'; }
+  setTimeout(() => { b.textContent = 'Send to Transmit library'; b.disabled = false; }, 3000);
+};
 $('btnTry').onclick = () => { if (selBurst != null) send({ type: 'get_burst', id: selBurst, try: true }); };
 $('btnCopy').onclick = () => { if (detail && detail.guess) navigator.clipboard && navigator.clipboard.writeText(detail.guess.rows.map(r => r.hex).join('\n')); };
 function onDetail(d) {

@@ -1,0 +1,6 @@
+#!/bin/sh
+cat <<EOT
+Available contexts:
+	0: 0456:b673 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO)), serial=104473 [usb:1.5.5]
+	1: 192.168.2.1 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO)) [ip:pluto.local]
+EOT

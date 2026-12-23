@@ -15,8 +15,10 @@ BLOCK = 262_144           # complex samples per block (multiple of 25 and 72000/
 
 
 def u8_to_complex(raw: np.ndarray) -> np.ndarray:
-    x = raw.astype(np.float32) - 127.5
-    return (x[0::2] + 1j * x[1::2]).astype(np.complex64) / 128.0
+    x = np.ascontiguousarray(raw).astype(np.float32)
+    x -= 127.5
+    x /= 128.0
+    return x.view(np.complex64)
 
 
 class RtlSdrSource:
@@ -62,6 +64,24 @@ class RtlSdrSource:
                 self._p.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self._p.kill()
+
+
+class DeviceSource:
+    """Same interface as ``RtlSdrSource`` on top of any object with ``open(center, rate, gain, ppm)``, ``read(n)`` and ``close()``
+    (the pooled HackRF / ADALM-Pluto devices of the websdr shell)."""
+
+    def __init__(self, device, freq_hz: float, rate: int = DEFAULT_RATE, gain: float | None = None, ppm: int = 0,
+                 offset_hz: float = DEFAULT_OFFSET):
+        self.rate, self.offset_hz, self._dev = int(rate), float(offset_hz), device
+        self.center = freq_hz - offset_hz
+        device.open(self.center, self.rate, gain, ppm)
+
+    def blocks(self) -> Iterator[np.ndarray]:
+        while True:
+            yield self._dev.read(BLOCK)
+
+    def close(self):
+        self._dev.close()
 
 
 def read_file(path: str, rate: int | None, fmt: str | None = None) -> tuple[np.ndarray, int]:

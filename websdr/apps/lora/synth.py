@@ -10,7 +10,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import phy
+from . import lorawan, meshtastic, phy
 
 
 class LoraFrame:
@@ -106,12 +106,52 @@ def noise_like(n, fs, bw, snr_db, seed=None) -> np.ndarray:
 
 # ================================================================================================ demo traffic
 class _Chan:
-    def __init__(self, freq, sf, bw, period, jitter, kind, amp, plen):
+    def __init__(self, freq, sf, bw, period, jitter, kind, amp, plen, sync=0x34, preamble=8):
         self.freq, self.sf, self.bw, self.period, self.jitter, self.kind, self.amp, self.plen = (
             freq, sf, bw, period, jitter, kind, amp, plen)
+        self.sync, self.preamble = sync, preamble
 
 
-_TEXTS = ["Hello LoRa #{k}", "FOSSA demo #{k} T=21.{d}C", "ping {k}", "sensor-A1 v=3.{d}V n={k}",
+# Public DEMO keys (they protect nothing): load them in the Debug panel to see MIC OK and decrypted payloads.
+DEMO_DEVADDR = 0x26011BEF
+DEMO_NWKSKEY = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+DEMO_APPSKEY = bytes.fromhex("101112131415161718191a1b1c1d1e1f")
+DEMO_MESH_NODES = [(0x0A1B2C3D, "Demo Alpha", "ALPH"), (0x0A1B2C3E, "Demo Bravo", "BRVO"), (0x0A1B2C3F, "Demo Charlie", "CHRL")]
+
+
+def demo_lorawan_uplink(k: int, rng) -> bytes:
+    """Unconfirmed uplink with a valid MIC and an encrypted payload under the demo keys (FCnt = k)."""
+    fcnt = k & 0xFFFF
+    body = ("T=%d.%dC n=%d" % (20 + int(rng.integers(0, 5)), int(rng.integers(0, 10)), k)).encode()
+    frm = lorawan.decrypt_frm_payload(DEMO_APPSKEY, body, DEMO_DEVADDR, fcnt, True)
+    fopts = bytes([0x06, 0xFF, 0x1E]) if k % 5 == 4 else b""        # DevStatusAns: battery unknown, margin 30
+    msg = (bytes([0x40]) + DEMO_DEVADDR.to_bytes(4, "little") + bytes([0x80 | len(fopts)]) + fcnt.to_bytes(2, "little") +
+           fopts + bytes([2]) + frm)
+    return msg + lorawan.data_mic_10(DEMO_NWKSKEY, msg + bytes(4), DEMO_DEVADDR, fcnt, True)
+
+
+def demo_meshtastic(k: int, rng) -> bytes:
+    """Meshtastic LongFast frame (default key): rotates through text, node info, position and telemetry."""
+    nid, long_name, short = DEMO_MESH_NODES[k % 3]
+    kind = (k // 3) % 4
+    pb = meshtastic.pb
+    if kind == 0:
+        data = pb(1, "varint", 1) + pb(2, "bytes", ("Hello mesh #%d from %s" % (k, short)).encode())
+    elif kind == 1:
+        user = pb(1, "str", "!%08x" % nid) + pb(2, "str", long_name) + pb(3, "str", short) + pb(5, "varint", 43)
+        data = pb(1, "varint", 4) + pb(2, "bytes", user) + pb(3, "bool", 1)
+    elif kind == 2:
+        pos = pb(1, "sfixed32", int((40.4168 + 0.001 * (k % 7)) * 1e7)) + pb(2, "sfixed32", int(-3.7038 * 1e7)) + pb(3, "varint", 650)
+        data = pb(1, "varint", 3) + pb(2, "bytes", pos)
+    else:
+        dev = pb(1, "varint", 87 - k % 9) + pb(2, "float", 4.05) + pb(3, "float", 3.2) + pb(4, "float", 0.4) + pb(5, "varint", 3600 + k)
+        data = pb(1, "varint", 67) + pb(2, "bytes", pb(2, "bytes", dev))
+    hops = int(rng.integers(0, 3))
+    return meshtastic.build_packet(0xFFFFFFFF, nid, 0x1000 + k, data, meshtastic.DEFAULT_PSK,
+                                   meshtastic.channel_hash("LongFast", meshtastic.DEFAULT_PSK), hop_limit=3 - hops, hop_start=3)
+
+
+_TEXTS = ["Hello LoRa #{k}", "Demo node #{k} T=21.{d}C", "ping {k}", "sensor-A1 v=3.{d}V n={k}",
           "WebSDR LoRa test frame {k} / {d}"]
 
 
@@ -124,6 +164,9 @@ class LoraDemo:
             _Chan(868.1e6, 7, 125000, 1.5, 0.5, "lorawan", 0.06, 14),
             _Chan(868.3e6, 9, 125000, 2.7, 0.8, "text", 0.05, 22),
             _Chan(868.5e6, 12, 125000, 9.0, 2.0, "text", 0.04, 36),
+            _Chan(867.5e6, 7, 125000, 2.3, 0.6, "lorawan_keyed", 0.05, 0),
+            _Chan(869.525e6, 11, 250000, 6.0, 1.0, "meshtastic", 0.05, 0, sync=0x2B, preamble=16),
+            _Chan(867.7e6, 10, 125000, 4.0, 0.8, "text", 0.0009, 20),           # some 10 dB below the noise: only correlation finds it
         ]
         self._cache: dict = {}
 
@@ -144,11 +187,15 @@ class LoraDemo:
             pl = (bytes([0x40]) + int(0x26011BDA + ci).to_bytes(4, "little") + bytes([0x00]) +
                   (k & 0xFFFF).to_bytes(2, "little") + bytes([fport]) + body +
                   bytes(rng.integers(0, 256, 4, dtype=np.uint8)))
+        elif ch.kind == "lorawan_keyed":
+            pl = demo_lorawan_uplink(k, rng)
+        elif ch.kind == "meshtastic":
+            pl = demo_meshtastic(k, rng)
         else:
             txt = _TEXTS[int(rng.integers(0, len(_TEXTS)))].format(k=k, d=int(rng.integers(0, 10)))
             pl = (txt + " " * ch.plen)[:ch.plen].encode()
         syms = phy.encode_symbols(pl, ch.sf, ch.bw, 1, True, True, None)
-        fr = LoraFrame(syms, ch.sf, ch.bw)
+        fr = LoraFrame(syms, ch.sf, ch.bw, sync_word=ch.sync, preamble=ch.preamble)
         res = (t0, fr, cfo, amp, pl)
         if len(self._cache) > 64:
             self._cache.clear()

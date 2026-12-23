@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antennas · WebSDR</title>
+<link rel="stylesheet" href="static/antennas.css">
+</head>
+<body>
+<nav class="tabs" id="tabs" role="tablist">
+  <button data-tab="design" role="tab" class="on">Designer</button>
+  <button data-tab="station" role="tab">Cable and noise</button>
+  <button data-tab="mine" role="tab">My antennas <span class="badge" id="nAnt">0</span></button>
+</nav>
+
+<main>
+<section id="pane-design" class="split">
+  <form class="side" id="dForm" autocomplete="off">
+    <label>Antenna <select id="dType"></select></label>
+    <label>Band <select id="dPreset"></select></label>
+    <label>Target frequency <span class="inl"><input id="dFreq" type="number" min="1" max="6000" step="any" required> MHz</span></label>
+    <div id="dParams" class="params"></div>
+    <div class="row">
+      <button type="button" class="btn pri" id="dTune" title="Finds the length (and the tap, on a J-pole) for resonance with the simulation">Tune length for resonance</button>
+      <button type="button" class="btn" id="dReset">Defaults</button>
+    </div>
+    <div class="err hidden" id="dErr" role="alert"></div>
+  </form>
+  <div class="out" id="dOut">
+    <div class="headrow">
+      <h1 id="dTitle">…</h1><span class="tag" id="dMethod"></span><span class="spacer"></span>
+      <button class="btn pri" id="dSave">Save to my antennas</button>
+    </div>
+    <div class="tiles" id="dTiles"></div>
+    <div id="dWarn"></div>
+    <div class="grid2">
+      <div class="card"><h2>Drawing <small id="dView"></small></h2><div id="dDraw" class="draw"></div></div>
+      <div class="card"><h2>Dimensions</h2><table id="dDims"></table><button class="btn small" id="dCopy">Copy as text</button></div>
+      <div class="card"><h2>SWR <small id="dSwrSub"></small></h2><div class="legend" id="dSwrLegend"></div><div id="dSwr" class="chart"></div></div>
+      <div class="card"><h2>Feed impedance</h2><div class="legend" id="dZLegend"></div><div id="dZ" class="chart"></div></div>
+      <div class="card"><h2>Elevation pattern <small id="dElSub"></small></h2><div class="legend" id="dElLegend"></div><div id="dEl" class="chart"></div></div>
+      <div class="card"><h2>Azimuth pattern <small id="dAzSub"></small></h2><div class="legend" id="dAzLegend"></div><div id="dAz" class="chart"></div></div>
+      <div class="card"><h2>Matching
+        <select id="dZ0" aria-label="Receiver and cable impedance"><option value="50">to 50 Ω</option><option value="75">to 75 Ω</option></select></h2><div id="dMatch"></div></div>
+      <div class="card"><h2>Construction notes</h2><ul id="dNotes"></ul></div>
+      <div class="card"><h2>Gain by elevation <small>averaged around, dBi</small></h2><table id="dCover"></table></div>
+      <div class="card"><h2>About these numbers</h2><div id="dAbout" class="muted"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="pane-station" class="split hidden">
+  <form class="side" id="sForm" autocomplete="off">
+    <label>Start from my antenna <select id="sAnt"></select></label>
+    <label>Frequency <span class="inl"><input name="freq_mhz" type="number" value="145" min="1" max="6000" step="any"> MHz</span></label>
+    <h3>Cable</h3>
+    <label>Coax <select name="coax" id="sCoax"></select></label>
+    <label>Length <span class="inl"><input name="length_m" type="number" value="10" min="0" max="500" step="any"> m</span></label>
+    <label>Connectors <span class="inl"><input name="connectors" type="number" value="2" min="0" max="20" step="1"> × <select name="connector" id="sConn"></select></span></label>
+    <h3>Receiver and amplifier</h3>
+    <label>Receiver noise figure <span class="inl"><input name="rx_nf_db" type="number" value="6" min="0" max="40" step="any"> dB</span></label>
+    <label>Amplifier gain <span class="inl"><input name="lna_gain_db" type="number" value="20" min="0" max="60" step="any"> dB</span></label>
+    <label>Amplifier noise figure <span class="inl"><input name="lna_nf_db" type="number" value="1" min="0" max="20" step="any"> dB</span></label>
+    <label>Filter or jumper at the antenna <span class="inl"><input name="pre_loss_db" type="number" value="0" min="0" max="30" step="any"> dB</span></label>
+    <label>Surroundings <select name="noise" id="sNoise"></select></label>
+    <label>Bandwidth <span class="inl"><input name="bandwidth_khz" type="number" value="12.5" min="0.001" max="20000" step="any"> kHz</span></label>
+    <h3>Path</h3>
+    <label>Antenna gain <span class="inl"><input name="antenna_gain_dbi" type="number" value="2.15" min="-40" max="40" step="any"> dBi</span></label>
+    <label>Distance <span class="inl"><input name="distance_km" type="number" value="20" min="0.001" max="400000" step="any"> km</span></label>
+    <label>Your antenna height <span class="inl"><input name="height_m" type="number" value="10" min="0" max="10000" step="any"> m</span></label>
+    <label>Height of the station heard <span class="inl"><input name="remote_height_m" type="number" value="2" min="0" max="40000000" step="any"> m</span></label>
+    <label>Its transmitter power <span class="inl"><input name="remote_w" type="number" value="1" min="0" max="1000000" step="any"> W</span></label>
+    <label>Signal-to-noise needed <span class="inl"><input name="snr_db" type="number" value="10" min="-30" max="60" step="any"> dB</span></label>
+    <div class="err hidden" id="sErr" role="alert"></div>
+  </form>
+  <div class="out" id="sOut"></div>
+</section>
+
+<section id="pane-mine" class="out hidden">
+  <div id="mWarn"></div>
+  <div class="headrow"><h1>Receivers</h1><span class="muted">Which antenna is connected to each one. Its range steers the automatic choice of receiver.</span></div>
+  <div id="mRx" class="rxs"></div>
+  <div class="headrow"><h1>My antennas</h1><span class="spacer"></span>
+    <button class="btn pri" id="mAdd">Add antenna</button>
+    <button class="btn" id="mExport">Export</button>
+    <button class="btn" id="mImport">Import…</button><input type="file" id="mFile" accept=".json,application/json" class="hidden"></div>
+  <div id="mList" class="ants"></div>
+</section>
+</main>
+
+<dialog id="dlg"><form id="aForm" method="dialog" autocomplete="off">
+  <h2 id="aTitle">Antenna</h2>
+  <div class="fgrid">
+    <label class="wide">Name <input name="name" maxlength="60" required></label>
+    <label>Type <input name="type" maxlength="40"></label>
+    <label>Polarisation <select name="polarisation" id="aPol"></select></label>
+    <label>From, MHz <input name="lo_mhz" type="number" min="0.001" max="10000" step="any" required></label>
+    <label>To, MHz <input name="hi_mhz" type="number" min="0.001" max="10000" step="any" required></label>
+    <label>Gain, dBi <input name="gain_dbi" type="number" step="any"></label>
+    <label>Cable <input name="cable" list="coaxList" maxlength="40"><datalist id="coaxList"></datalist></label>
+    <label>Cable length, m <input name="cable_m" type="number" min="0" step="any"></label>
+    <label>Cable loss, dB <span class="inl"><input name="cable_loss_db" type="number" min="0" step="any"><button type="button" class="btn small" id="aLoss" title="From the cable type, its length and the middle of the range">Calculate</button></span></label>
+    <label>Amplifier gain, dB <input name="lna_gain_db" type="number" min="0" step="any"></label>
+    <label>Amplifier noise figure, dB <input name="lna_nf_db" type="number" min="0" step="any"></label>
+    <label class="wide">Notes <textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+  </div>
+  <div class="err hidden" id="aErr" role="alert"></div>
+  <div class="row end"><button type="button" class="btn" id="aCancel">Cancel</button><button type="submit" class="btn pri">Save</button></div>
+</form></dialog>
+<div id="tip" class="tip hidden"></div>
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="static/antennas.js"></script>
+</body>
+</html>

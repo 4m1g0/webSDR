@@ -1,0 +1,16 @@
+#!/bin/sh
+cat <<EOT
+hackrf_info version: 2025.01.1
+libhackrf version: 2025.01.1 (0.9)
+Found HackRF
+Index: 0
+Serial number: 0000000000000000a06063c8234e925f
+Board ID Number: 2 (HackRF One)
+Firmware Version: 2024.02.1 (API:1.08)
+
+Found HackRF
+Index: 1
+Serial number: 0000000000000000b06063c8234e0001
+Board ID Number: 5 (HackRF Pro)
+Firmware Version: 2025.01.1 (API:1.10)
+EOT

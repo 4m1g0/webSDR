@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LoRa · WebSDR</title>
 <link rel="stylesheet" href="static/lora.css">
+<link rel="stylesheet" href="static/debug.css">
 </head>
 <body>
 <header class="tool">
@@ -14,6 +15,7 @@
       <select id="preset" title="Common channels"></select>
       <input id="freqIn" class="freqin" type="text" inputmode="decimal" size="9" title="Channel frequency in MHz (Enter to apply)">
       <span class="muted">MHz</span>
+      <button class="btn small" id="allBtn" title="Search for preambles in every LoRaWAN channel and every SF at the same time">All EU868 channels</button>
     </div>
   </div>
   <div class="group">
@@ -47,12 +49,20 @@
     <div class="specwrap" id="specwrap"><canvas id="spec"></canvas><div class="hover" id="hover"></div></div>
     <canvas id="axis"></canvas>
     <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas></div>
+    <div class="chmulti" id="chmulti"></div>
     <div class="chbox" id="chbox"><i></i></div>
     <div class="tools">
       <label class="tl">dB <input type="number" id="dbLo" value="-110" step="5"> to <input type="number" id="dbHi" value="-20" step="5"></label>
       <label class="tl"><input type="checkbox" id="dbAuto" checked> auto</label>
       <button class="btn small" id="wfClear">Clear</button>
     </div>
+  </section>
+
+  <section class="card hidden" id="multiCard">
+    <h3>Channels <span class="muted">every SF in every channel, all the time</span>
+      <span class="mopt"><label class="tl">Listen to <select id="mDir"><option value="up">devices (uplink)</option><option value="down">gateways (downlink, inverted IQ)</option><option value="both">both</option></select></label>
+      <label class="tl" title="The views below jump to the channel where a frame begins"><input type="checkbox" id="mFollow" checked> follow the activity</label></span></h3>
+    <div class="mchans" id="mChans"></div>
   </section>
 
   <div class="views">
@@ -94,6 +104,78 @@
     </details>
   </section>
 
+  <section class="card dbg" id="dbgCard">
+    <h3>Debug <span class="muted">LoRaWAN · Meshtastic · PHY</span></h3>
+    <div class="tabs seg" id="dbgTabs"><button data-p="pk" class="on">Packets</button><button data-p="keys">Keys</button><button data-p="mesh">Mesh view</button><button data-p="rx">Receiver &amp; presets</button></div>
+
+    <div class="pane on" id="pane-pk">
+      <div class="frow">
+        <label class="tl">Network <select id="fNet"><option value="all">all</option><option value="lorawan">LoRaWAN</option><option value="meshtastic">Meshtastic</option><option value="unknown">unknown</option></select></label>
+        <label class="tl">DevAddr <input type="text" id="fAddr" size="9" placeholder="hex"></label>
+        <label class="tl">Node <input type="text" id="fNode" size="9" placeholder="!0a1b2c3d"></label>
+        <label class="tl"><input type="checkbox" id="fCrc"> CRC OK only</label>
+        <label class="tl" title="Parse the payload even if the CRC failed (useful with 4/5 bit errors)"><input type="checkbox" id="fIgnore"> parse despite CRC</label>
+        <span class="muted" id="dbgCount"></span>
+        <a class="btn small" id="dbgExportAll" href="#" download>Export all (JSON)</a>
+        <button class="btn small" id="dbgClear">Clear</button>
+      </div>
+      <div class="split">
+        <div class="tablewrap list"><table><thead><tr><th>Time</th><th>Sync/Net</th><th>SF</th><th>CRC</th><th>Status</th><th>Summary</th></tr></thead><tbody id="dbgBody"></tbody></table></div>
+        <div>
+          <div class="det" id="dbgDet"></div>
+          <h4>Decode with other settings</h4>
+          <div class="frow">
+            <label class="tl">Header <select id="dHdr"><option value="explicit">explicit</option><option value="implicit">implicit</option></select></label>
+            <label class="tl">Len <input type="number" id="dLen" value="20" min="1" max="255" style="width:60px"></label>
+            <label class="tl">CR <select id="dCr"><option value="1">4/5</option><option value="2">4/6</option><option value="3">4/7</option><option value="4">4/8</option></select></label>
+            <label class="tl"><input type="checkbox" id="dCrcOn" checked> CRC</label>
+            <label class="tl">LDRO <select id="dLdro"><option value="auto">auto</option><option value="on">on</option><option value="off">off</option></select></label>
+            <label class="tl">SF <select id="dSf"><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
+            <label class="tl"><input type="checkbox" id="dInv"> inverted IQ</label>
+            <button class="btn small" id="dDecode">Decode</button>
+          </div>
+          <div id="decOut"></div>
+          <div class="frow"><button class="btn small" id="dTry" title="Sweep header mode, CR, CRC, LDRO (and SF / inverted IQ on the stored IQ) and report which combination gives a valid CRC">Auto-try</button>
+            <label class="tl"><input type="checkbox" id="dTryIq" checked> also SF and inverted IQ (uses the stored IQ)</label></div>
+          <div id="tryOut"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-keys">
+      <div class="note">Keys are stored only in this browser (localStorage) and sent to this local server, which keeps them in memory (never written to disk or logged). SNwkSIntKey / 1.1 keys can be added through the API (<code>debug_keys</code>).</div>
+      <h4>LoRaWAN session keys (per DevAddr)</h4><div id="kLw"></div><button class="btn small" id="kAddLw">+ session</button>
+      <h4>AppKey (join request MIC; join-accept decryption and session-key derivation)</h4><div id="kApp"></div><button class="btn small" id="kAddApp">+ AppKey</button>
+      <h4>Meshtastic channels (name + PSK; the public default channels are always tried)</h4><div id="kMesh"></div><button class="btn small" id="kAddMesh">+ channel</button>
+      <div class="frow" style="margin-top:10px"><button class="btn primary" id="kSave">Save &amp; apply</button><button class="btn small" id="kDemo" title="Public keys used by the demo traffic on 867.5 MHz">Add demo keys</button><button class="btn small" id="kClear">Forget all keys</button><span class="muted" id="kStatus"></span></div>
+    </div>
+
+    <div class="pane" id="pane-mesh">
+      <div class="frow"><span class="muted">Nodes heard on decrypted traffic (Meshtastic channel 869.525 MHz LongFast in demo mode).</span><button class="btn small" id="mReset">Reset</button></div>
+      <div class="tablewrap"><table><thead><tr><th>Node</th><th>Name</th><th>HW</th><th>Last heard</th><th>Hops</th><th>Pkts</th><th>/min</th><th>SNR</th><th>Position</th><th>Batt</th><th>Last port</th></tr></thead><tbody id="mBody"></tbody></table></div>
+      <h4>Text messages</h4><div class="det" id="mText"></div>
+    </div>
+
+    <div class="pane" id="pane-rx">
+      <div class="note" id="planHint"></div>
+      <div class="recv">
+        <div><div class="lbl">Meshtastic preset</div>
+          <label>Region <select id="mRegion"></select></label><label>Preset <select id="mPreset"></select></label>
+          <label>Slot <input type="number" id="mSlot" min="1" value="1" style="width:70px"></label>
+          <div class="row"><button class="btn small primary" id="mApply">Tune receiver</button></div><div class="note" id="mInfo"></div></div>
+        <div><div class="lbl">LoRaWAN channel plan</div>
+          <label>Plan <select id="lPlan"></select></label><label>Channel <select id="lCh"></select></label><label>Data rate <select id="lDr"></select></label>
+          <div class="row"><button class="btn small primary" id="lApply">Tune receiver</button></div></div>
+        <div><div class="lbl">PHY options</div>
+          <label>Sync word <select id="oSync"></select></label>
+          <label><input type="checkbox" id="oInv"> inverted IQ (LoRaWAN downlinks, Meshtastic: no)</label>
+          <label>LDRO <select id="oLdro"><option value="auto">auto</option><option value="on">on</option><option value="off">off</option></select></label>
+          <label><input type="checkbox" id="oImp"> implicit header: len <input type="number" id="oLen" value="20" min="1" max="255" style="width:60px"> CR <select id="oCr"><option value="1">4/5</option><option value="2">4/6</option><option value="3">4/7</option><option value="4">4/8</option></select> <input type="checkbox" id="oCrc" checked> CRC</label>
+          <div class="note">SF 7–12, BW 125/250/500 and the centre frequency are set in the top bar. SF5/SF6 and 62.5 kHz are not supported by this receiver chain.</div></div>
+      </div>
+    </div>
+  </section>
+
   <section class="card">
     <h3>Packets <span><span class="muted" id="pkCount">0</span>
       <a class="btn small" href="api/packets?format=csv" id="csvLink" download>CSV</a>
@@ -101,7 +183,7 @@
     <div class="tablewrap">
       <table id="pkTable"><thead><tr><th>Time</th><th>Freq (MHz)</th><th>BW</th><th>SF</th><th>SNR</th><th>RSSI</th><th>CFO</th><th>Airtime</th><th>Len</th><th>CRC</th><th>Content</th></tr></thead>
       <tbody id="pkBody"></tbody></table>
-      <div id="pkEmpty" class="muted pad">No packets yet. Pick a channel with activity (in demo mode: 868.1 / 868.3 / 868.5 MHz).</div>
+      <div id="pkEmpty" class="muted pad">No packets yet. «All EU868 channels» listens to the 8 usual LoRaWAN channels at once.</div>
     </div>
   </section>
 </main>
@@ -152,12 +234,13 @@
   <section class="card tips">
     <h3>Help</h3>
     <ul>
-      <li>The RTL-SDR captures at most 2.4 MS/s with 8 bits: <b>one channel</b> (125, 250 or 500 kHz) is analysed inside the captured spectrum, oversampled ×2.</li>
+      <li>The RTL-SDR captures at most 2.4 MS/s with 8 bits: <b>one channel</b> (125, 250 or 500 kHz) is analysed inside the captured spectrum, oversampled ×2, or <b>all the 125 kHz channels of a LoRaWAN plan</b> at once.</li>
+      <li><b>All channels</b>: a LoRa signal can be 20 dB below the noise, so its level says nothing. Every channel is correlated with the chirp of every SF all the time; a preamble shows up as the same peak in 4 of 5 consecutive symbols, and gets a demodulator of its own. Frames in several channels or SFs at once are all received.</li>
       <li><b>Automatic SF</b>: every window of 2<sup>SF</sup> samples is dechirped with an inverse chirp for each candidate SF. Only with the correct SF do the preamble chirps give a stable peak (high peak-to-mean ratio). The bars show that score.</li>
       <li>The packet starts with 2.25 down-chirp symbols; the offset between the up and down peaks gives the CFO and the timing.</li>
       <li><b>Channel waterfall</b>: chirps show up as diagonals. <b>Symbols</b>: each column is a symbol; the bright pixel is its value.</li>
       <li>Click or drag on the spectrum to move the channel. Click a packet for details, symbols and spectra.</li>
-      <li>PHY decoding (header, CRC, LoRaWAN) is indicative only; the MIC is not checked and nothing is decrypted.</li>
+      <li>PHY decoding is indicative only. The <b>Debug</b> panel verifies LoRaWAN MICs and decrypts payloads (LoRaWAN and Meshtastic) when you give it the keys.</li>
     </ul>
   </section>
 </aside>
@@ -169,5 +252,6 @@
 </div>
 <script src="static/lora.js"></script>
 <script src="static/chirps.js"></script>
+<script src="static/debug.js"></script>
 </body>
 </html>

@@ -8,3 +8,6 @@
 .wsdr-map .wm-zoom button:hover{border-color:#4cc2ff;background:#243040}
 .wsdr-map .wm-attr{position:absolute;right:6px;bottom:4px;font:10px system-ui,sans-serif;color:#8b97a8;background:#0b0f14aa;padding:1px 5px;border-radius:4px;pointer-events:none;z-index:2}
 .wsdr-map .wm-info{position:absolute;left:8px;bottom:4px;font:11px ui-monospace,Consolas,monospace;color:#8b97a8;background:#0b0f14aa;padding:1px 6px;border-radius:4px;pointer-events:none;z-index:2}
+.wsdr-map.picking{cursor:crosshair !important}
+.wsdr-map .wm-pickhint{position:absolute;left:50%;top:10px;transform:translateX(-50%);font:12px system-ui,sans-serif;color:#e6ebf2;background:#1b6fa8e6;padding:4px 12px;border-radius:999px;pointer-events:none;z-index:3}
+button.active{border-color:#4cc2ff !important;background:#1b6fa8 !important;color:#fff !important}

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radiosondes · WebSDR</title>
+<link rel="stylesheet" href="../static/map.css">
+<link rel="stylesheet" href="static/sonde.css">
+</head>
+<body>
+<header class="tool">
+  <div class="group">
+    <div class="lbl">Part of the band</div>
+    <div class="row" id="sections">
+      <button class="btn small" data-s="lower" title="Centre on the lower part">Lower</button>
+      <button class="btn small" data-s="middle" title="Centre on the middle, where most sondes are">Middle</button>
+      <button class="btn small" data-s="upper" title="Centre on the upper part">Upper</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Fixed frequency</div>
+    <div class="row">
+      <input id="freqIn" class="freqin" type="text" inputmode="decimal" size="8" placeholder="none" aria-label="Fixed frequency in MHz" title="In MHz, Enter to apply. Clicking the spectrum does the same">
+      <span class="muted">MHz</span>
+      <button class="btn small hidden" id="freqClear" title="Stop following this frequency">Release</button>
+    </div>
+  </div>
+  <div class="group">
+    <div class="lbl">Search</div>
+    <label class="tl" title="Try the decoders on every plausible carrier of the captured band"><input type="checkbox" id="autoOn" checked> automatic</label>
+  </div>
+  <div class="group">
+    <div class="lbl">Gain</div>
+    <span class="row"><label class="tl"><input type="checkbox" id="gainAuto" checked> auto</label>
+      <input type="range" id="gain" min="0" max="49.6" step="0.1" value="40" disabled aria-label="Gain"><b id="gainV" class="num">auto</b></span>
+  </div>
+  <div class="group">
+    <div class="lbl">ppm</div>
+    <input id="ppm" type="number" value="0" step="1" min="-200" max="200" aria-label="Frequency correction" title="Frequency correction of the receiver">
+  </div>
+  <div class="group">
+    <div class="lbl">Receiver position</div>
+    <div class="row">
+      <input id="homeLat" type="text" inputmode="decimal" size="8" placeholder="lat" aria-label="Latitude">
+      <input id="homeLon" type="text" inputmode="decimal" size="8" placeholder="lon" aria-label="Longitude">
+      <input id="homeAlt" type="text" inputmode="decimal" size="5" placeholder="alt m" aria-label="Altitude of the antenna in metres">
+      <button class="btn small" id="homeSet" title="Apply the typed position">Set</button>
+      <button class="btn small" id="homeGeo" title="Use the browser geolocation">Use my location</button>
+      <button class="btn small" id="homePick" title="Click a point on the map to set the position">Pick on map</button>
+      <button class="btn small" id="homeClear" title="No position: no distance, bearing and elevation">Clear</button>
+    </div>
+  </div>
+  <div class="conn"><span id="devTag" class="tag"></span><span class="dot" id="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+<div id="errBox" class="banner err hidden"><span id="errText"></span> <button class="btn small hidden" id="resumeBtn">Start again</button></div>
+<div id="noteBox" class="banner hidden"></div>
+
+<div class="page">
+  <section class="maincol">
+    <div class="mapbox"><div id="map"></div>
+      <div class="maptools">
+        <label class="tl"><input type="checkbox" id="tilesOn"> Base map</label>
+        <label class="tl"><input type="checkbox" id="labelsOn" checked> Labels</label>
+        <label class="tl"><input type="checkbox" id="followOn"> Follow</label>
+        <button class="btn small" id="fitBtn" title="Show every sonde">Fit</button>
+      </div>
+    </div>
+    <div class="legend"><span><i class="up"></i>ascent</span><span><i class="down"></i>descent</span><span><i class="est"></i>estimated descent</span>
+      <span>✕ burst</span><span>◇ estimated landing</span></div>
+    <div class="card">
+      <h3>Spectrum <span class="muted" id="specInfo">click a signal to follow it</span></h3>
+      <div class="specwrap"><canvas id="spec"></canvas></div>
+      <div id="chans" class="chans"></div>
+    </div>
+    <div class="card">
+      <h3>Frames <span class="row"><label class="tl"><input type="checkbox" id="logSel"> selected sonde only</label>
+        <label class="tl"><input type="checkbox" id="logPause"> pause</label></span></h3>
+      <div id="log" class="log"></div>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="card">
+      <h3>Sondes <button class="btn small" id="clearBtn" title="Forget sondes, tracks and frames">Clear</button></h3>
+      <div id="list" class="list"></div>
+    </div>
+    <div class="card" id="detail"></div>
+    <div class="card">
+      <h3>Profile <span class="muted" id="profInfo"></span></h3>
+      <div class="profwrap"><canvas id="prof"></canvas></div>
+    </div>
+    <details class="card help">
+      <summary>About radiosondes</summary>
+      <p>Weather services launch balloons, usually shortly before 00 and 12 UTC. They climb at about 5 m/s to 25-35 km, burst and fall under a small parachute. In flight they can be heard hundreds of kilometres away; on the ground only from very near.</p>
+      <p>Decoded: Vaisala RS41, Graw DFM-06/09/17, Meteomodem M10 and M20, InterMet iMet-4. Not decoded: LMS6, encrypted RS41-SGM and older types.</p>
+      <p>The receiver hears about 2.3 MHz at once, so choose the part of the band your local sondes use. A vertical antenna for 403 MHz with a clear view of the sky and a filtered low-noise amplifier help a lot.</p>
+      <p>The landing point is an estimate: a simple fall through the wind measured during the climb. It can be wrong by many kilometres, above all before the burst. Do not enter private land or dangerous places to fetch a sonde.</p>
+      <p>Nothing received here is sent to any service.</p>
+    </details>
+  </aside>
+</div>
+<script src="../static/map.js"></script>
+<script src="static/sonde.js"></script>
+</body>
+</html>

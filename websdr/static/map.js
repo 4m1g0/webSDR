@@ -4,8 +4,11 @@
  *   map.setView(lat, lon, zoom); map.getView() -> {lat,lon,zoom}; map.setTiles(bool); map.setHome(lat, lon|null); map.setRings([50,100]);
  *   map.setMarker(id, {lat, lon, kind:'plane'|'dot'|'symbol'|'station', heading, color, label, symbol:'/>'|null,
  *                      trail:[[lat,lon],...]|null, selected:bool, dim:bool});
+ *   map.setPath(id, {points:[[lat,lon],...], color, width, alpha, dash}); map.removePath(id); map.clearPaths();   (polylines)
+ *   WsdrMap.bindPick(map, buttonEl, ({lat,lon})=>..)  (button arms "pick on map": the next click sets a position; Esc cancels)
  *   map.removeMarker(id); map.clear(); map.fitMarkers(); map.on('select', id=>..); map.on('view', v=>..); map.on('click', ({lat,lon})=>..);
  *
+ * Shared preference for all maps: tiles: WsdrMap.tilesPref() at construction and WsdrMap.bindTiles(map, checkboxEl) for the toggle.
  * Tiles: OSM raster tiles, darkened with a CSS filter (see map.css). Offline or tiles:false -> lat/lon graticule.
  * Include map.css as well. Extra (non-spec) helpers: map.getMarker(id), map.resize(), map.off(ev, fn).
  */
@@ -40,6 +43,7 @@
       this.home = opts.home || null;
       this.rings = opts.rings || [];
       this.markers = new Map();
+      this.paths = new Map();
       this.handlers = {select: [], view: [], click: []};
       this.tileCache = new Map();            // key -> {img, ok, err}
       this.tilesDrawn = 0; this.tilesFailed = 0;
@@ -89,6 +93,12 @@
       this.draw();
     }
     getMarker(id) { return this.markers.get(id) || null; }
+    // Polylines (e.g. satellite ground tracks): setPath(id, {points:[[lat,lon],...], color, width, alpha, dash:[a,b]|null}).
+    // A jump of more than 180 degrees of longitude between two points starts a new segment (antimeridian).
+    setPath(id, p) { this.paths.set(id, Object.assign({color: '#ffb84d', width: 1.5, alpha: 0.7, dash: null, points: []}, p, {id})); this.draw(); }
+    removePath(id) { if (this.paths.delete(id)) this.draw(); }
+    removePathsWhere(fn) { let n = 0; for (const id of [...this.paths.keys()]) if (fn(id)) { this.paths.delete(id); n++; } if (n) this.draw(); }
+    clearPaths() { this.paths.clear(); this.draw(); }
     removeMarker(id) { if (this.markers.delete(id)) this.draw(); }
     clear() { this.markers.clear(); this.draw(); }
     fitMarkers(pad) {
@@ -189,7 +199,22 @@
       this.info.textContent = g.lat.toFixed(4) + ', ' + g.lon.toFixed(4) + '  z' + this.zoom.toFixed(1);
       this.el.style.cursor = this._pick(x, y) != null ? 'pointer' : '';
     }
+    // Pick mode: the next click on the map (even on a marker) is handed to cb({lat, lon}) instead of selecting / emitting 'click'.
+    pick(cb, onEnd) {
+      this.cancelPick();
+      this._pickCb = cb; this._pickEnd = onEnd || null;
+      this.el.classList.add('picking');
+      if (!this._pickHint) { this._pickHint = document.createElement('div'); this._pickHint.className = 'wm-pickhint'; this.el.appendChild(this._pickHint); }
+      this._pickHint.textContent = 'Click the map to set the position · Esc to cancel'; this._pickHint.style.display = '';
+    }
+    cancelPick() {
+      if (!this._pickCb && !this.el.classList.contains('picking')) return;
+      this._pickCb = null; this.el.classList.remove('picking');
+      if (this._pickHint) this._pickHint.style.display = 'none';
+      const end = this._pickEnd; this._pickEnd = null; if (end) end();
+    }
     _click(x, y) {
+      if (this._pickCb) { const cb = this._pickCb, at = this.unproject(x, y); this.cancelPick(); cb({lat: at.lat, lon: at.lon}); return; }
       const id = this._pick(x, y);
       if (id != null) this._emit('select', id);
       else this._emit('click', this.unproject(x, y));
@@ -210,6 +235,7 @@
       this.cTiles.style.display = this.tilesOn ? '' : 'none';
       if (offline || !this.tilesOn) this._drawGraticule();
       this._drawRings();
+      this._drawPaths();
       this._drawMarkers();
     }
     _drawTiles() {
@@ -284,6 +310,27 @@
       g.strokeStyle = '#4cc2ff'; g.fillStyle = '#4cc2ff'; g.lineWidth = 2;
       g.beginPath(); g.arc(0, 0, 5, 0, 2 * Math.PI); g.stroke();
       g.beginPath(); g.arc(0, 0, 1.8, 0, 2 * Math.PI); g.fill();
+      g.restore();
+    }
+    _drawPaths() {
+      if (!this.paths.size) return;
+      const g = this.g, w = this.w, h = this.h, z = this.zoom, cx = lonToX(this.lon, z), cy = latToY(this.lat, z);
+      const worldW = TILE * Math.pow(2, z);
+      g.save(); g.lineJoin = 'round'; g.lineCap = 'round';
+      for (const p of this.paths.values()) {
+        const pts = p.points;
+        if (!pts || pts.length < 2) continue;
+        g.beginPath();
+        let prevLon = null;
+        for (const q of pts) {
+          let x = lonToX(q[1], z) - cx; if (x > worldW / 2) x -= worldW; else if (x < -worldW / 2) x += worldW;
+          x += w / 2; const y = latToY(q[0], z) - cy + h / 2;
+          if (prevLon === null || Math.abs(q[1] - prevLon) > 180) g.moveTo(x, y); else g.lineTo(x, y);
+          prevLon = q[1];
+        }
+        g.strokeStyle = p.color; g.globalAlpha = p.alpha; g.lineWidth = p.width; g.setLineDash(p.dash || []);
+        g.stroke();
+      }
       g.restore();
     }
     _drawMarkers() {
@@ -403,6 +450,32 @@
     const y = Math.sin(rad(lo2 - lo1)) * Math.cos(rad(la2));
     const x = Math.cos(rad(la1)) * Math.sin(rad(la2)) - Math.sin(rad(la1)) * Math.cos(rad(la2)) * Math.cos(rad(lo2 - lo1));
     return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  };
+  // Shared "show map tiles" preference: ONE setting for every map of the program (ADS-B, APRS, satellites), tiles on unless the
+  // user switched them off. Changing it in one tab applies to the others (storage event).
+  const TILES_KEY = 'websdr.map.tiles';
+  WsdrMap.tilesPref = function () {
+    try { return JSON.parse(localStorage.getItem(TILES_KEY)) !== false; } catch (e) { return true; }
+  };
+  WsdrMap.bindTiles = function (map, checkbox) {
+    const apply = v => { map.setTiles(v); if (checkbox) checkbox.checked = v; };
+    apply(WsdrMap.tilesPref());
+    if (checkbox) checkbox.addEventListener('change', () => {
+      try { localStorage.setItem(TILES_KEY, JSON.stringify(checkbox.checked)); } catch (e) { /* private mode */ }
+      map.setTiles(checkbox.checked);
+    });
+    window.addEventListener('storage', e => { if (e.key === TILES_KEY) apply(WsdrMap.tilesPref()); });
+  };
+  // "Pick on map" button for a position field: WsdrMap.bindPick(map, buttonEl, ({lat, lon}) => ...). Click the button, then the map.
+  WsdrMap.bindPick = function (map, button, cb) {
+    const label = button.textContent;
+    const idle = () => { button.classList.remove('active'); button.textContent = label; };
+    button.addEventListener('click', () => {
+      if (button.classList.contains('active')) { map.cancelPick(); return; }
+      button.classList.add('active'); button.textContent = 'Click the map…';
+      map.pick(at => cb({lat: +at.lat.toFixed(5), lon: +(((at.lon + 180) % 360 + 360) % 360 - 180).toFixed(5)}), idle);
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') map.cancelPick(); });
   };
   global.WsdrMap = WsdrMap;
 })(window);

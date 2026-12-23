@@ -174,7 +174,7 @@ class SweepApp(SdrApp):
                                  "bin_hz": bin_hz or self.rng["bin_hz"]})
             if cfg:
                 self._set_sweep({k: v for k, v in cfg.items() if k in self.sw})
-            slot = await self.manager.acquire(self)
+            slot = await self.manager.acquire(self, freq_hz=self.rng["start_hz"])
             dev = self.manager.new_device(slot)
             try:
                 sh = await self._open_shard(slot, dev, primary=True)
@@ -284,7 +284,7 @@ class SweepApp(SdrApp):
             if not self._running:
                 return
             have = len(self.shards)
-            possible = max(1, min(self._cap(), have + len(self.manager.free_slots())))
+            possible = max(1, min(self._cap(), have + len(self.manager.free_slots(self.rng["start_hz"], self.rng["stop_hz"]))))
             r, sw = self.rng, self.sw
             kind, plan, _ = choose_plan(r["start_hz"], r["stop_hz"], r["bin_hz"], sw["sample_rate"], possible,
                                         self.opt["mode"], sw["order"], sw["dc_cover"])
@@ -293,7 +293,8 @@ class SweepApp(SdrApp):
                 for sh in [s for s in self.shards if not s.primary][::-1][:have - want]:
                     await self._remove_shard(sh, release=True)
             elif have < want:
-                slots = await self.manager.acquire_extra(self, want - have, self._on_revoke)
+                slots = await self.manager.acquire_extra(self, want - have, self._on_revoke,
+                                                         self.rng["start_hz"], self.rng["stop_hz"])
                 opened = await asyncio.gather(*(self._try_open_extra(s) for s in slots))
                 new = [sh for sh in opened if sh is not None]
                 if new and self._running:
@@ -372,10 +373,10 @@ class SweepApp(SdrApp):
             self._push_listen()
             return
         async with self._reb_lock:
-            got = await self.manager.acquire_extra(self, 1, self._on_revoke)
+            got = await self.manager.acquire_extra(self, 1, self._on_revoke, freq)
             if not got and len([s for s in self.shards if not s.primary]) >= 1:
                 await self._remove_shard([s for s in self.shards if not s.primary][-1], "lent to follow", release=True)
-                got = await self.manager.acquire_extra(self, 1, self._on_revoke)
+                got = await self.manager.acquire_extra(self, 1, self._on_revoke, freq)
             if not got:
                 raise ValueError("no free receiver to listen with (an extra receiver is needed)")
             slot = got[0]

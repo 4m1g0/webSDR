@@ -13,11 +13,18 @@ Binary frames (first byte = type):
           level and 255 at +40 dB. The windows are free running (not aligned to symbol boundaries): a symbol straddling two
           windows shows two peaks. Idle (noise) windows are rate limited.
 Client -> server JSON: ``hardware``, ``channel`` {freq_hz?, bw?}, ``sf`` {sf: "auto"|7..12}, ``sync`` {sync_word: null|int},
+``multi`` {plan | channels: [Hz] | null, direction?: "up"|"down"|"both", follow?} (all the channels of a plan at once, ``gateway.py``; null
+goes back to one channel), ``focus`` {freq_hz} (which of them the channel views show; it also turns ``follow`` off),
 ``get_packet`` {id}, ``clear``, ``record`` {seconds}, ``probe_bw``,
 ``get_chirps`` {id: int|"live", res?: "low"|"med"|"high", dechirp?: bool} -> JSON ``chirps`` message (same body as
 ``GET api/packets/<id>/chirps?res=&dechirp=``, ``GET api/chirps/live`` for the packet in progress): a time-frequency
 spectrogram (u8 base64, ``rows`` x ``cols`` row-major, row 0 = lowest frequency) of the retained channel IQ of the packet,
 with the packet layout (preamble/sync/SFD/header/payload) in samples relative to the first column window.
+
+Debug extension (docs/lora-debug.md): ``phy_options`` {iq_inverted, ldro, implicit}, ``debug_keys`` {lorawan, app_keys, mesh},
+``debug_list``, ``debug_get`` {id, ignore_crc}, ``debug_decode`` {id, explicit, length, cr, crc, ldro, sf, inverted},
+``debug_autotry`` {id, iq}, ``mesh_get``, ``mesh_reset``; server -> client ``debug_list``, ``debug_detail``, ``debug_update``,
+``debug_decode``, ``debug_autotry``, ``mesh``. Packet events carry ``debug`` (layered analysis). Keys live in server memory only.
 """
 from __future__ import annotations
 
@@ -36,9 +43,11 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from ...device import DeviceError
+from ...device import DeviceError, TuningRefused
 from ..base import SdrApp
 from ..fm.dsp import NBINS, SpectrumAnalyzer
+from . import debug as dbg
+from . import gateway, lorawan, meshtastic
 from .dsp import SF_RANGE, ChannelFilter, Detector, chirp_stft, downchirp
 from .phy import airtime_ms, decode_packet
 
@@ -115,6 +124,14 @@ class LoraApp(SdrApp):
         super().__init__(manager, **opts)
         self.hw = {"center_hz": 868.1e6, "sample_rate": 1024000, "gain": None, "ppm": 0}
         self.ch = {"freq_hz": 868.1e6, "bw": 125000, "sf": "auto", "sync_word": None}
+        # debug (docs/lora-debug.md): live PHY overrides and the key stores. Keys are kept in memory only.
+        self.phy = {"iq_inverted": False, "ldro": None, "implicit": None}
+        self.multi: dict | None = None        # {"plan", "channels", "direction", "follow"}: many channels at once; ``ch`` is the one being shown
+        self._dbg_lock = threading.RLock()
+        self.keys = lorawan.KeyStore()
+        self.fcnt = lorawan.FCntTracker()
+        self.mesh_channels: list = []
+        self.mesh = meshtastic.MeshView()
         self.clients: set[Client] = set()
         self._snapshot: tuple[Client, ...] = ()
         self.device = None
@@ -171,7 +188,7 @@ class LoraApp(SdrApp):
                 self.hw["gain"] = gain
             if ppm is not None:
                 self.hw["ppm"] = int(ppm)
-            await self.manager.acquire(self)
+            await self.manager.acquire(self, freq_hz=self.hw["center_hz"])
             dev = self.manager.new_device()
             hw = self.hw
             try:
@@ -213,10 +230,14 @@ class LoraApp(SdrApp):
             self.error = "The dongle is in use by another application"
         self._broadcast_state()
 
+    def share_need(self, slot):
+        return self.hw["center_hz"], self.hw["sample_rate"], None
+
     def status(self) -> dict:
         return {"running": self._running, "clients": len(self.clients), "error": self.error,
                 "center_hz": self.hw["center_hz"], "sample_rate": self.hw["sample_rate"],
-                "channel": dict(self.ch), "packets": len(self.packets)}
+                "channel": dict(self.ch), "packets": len(self.packets),
+                "channels": len(self.multi["channels"]) if self.multi else 1}
 
     def demo_install(self, device) -> None:
         from .synth import LoraDemo
@@ -251,6 +272,15 @@ class LoraApp(SdrApp):
             self._cring.clear()
             self._cring_n = 0
             self._cn = 0
+            if self.multi:
+                sfs = list(range(7, 13)) if ch["sf"] == "auto" else [int(ch["sf"])]
+                self._chf = gw = gateway.Gateway(fs, center, self.multi["channels"], sfs=sfs, direction=self.multi["direction"],
+                                                 sync_word=ch["sync_word"], ldro=self.phy["ldro"])
+                gw.follow = self.multi["follow"]
+                self._det = None
+                self._fs_ch = gw.fs_out
+                self._out_of_span = not all(gw.usable)
+                return
             if self._out_of_span:
                 self._chf = self._det = None
                 return
@@ -259,6 +289,7 @@ class LoraApp(SdrApp):
             cands = list(range(7, 13)) if ch["sf"] == "auto" else [int(ch["sf"])]
             self._det = Detector(ch["bw"], self._fs_ch, sf_candidates=cands, sync_word=ch["sync_word"],
                                  freq_hz=float(ch["freq_hz"]))
+            self._det.ldro = self.phy["ldro"]
 
     def _reset_ring(self) -> None:
         self._ring.clear()
@@ -299,17 +330,29 @@ class LoraApp(SdrApp):
                 loop.call_soon_threadsafe(self._on_reader_error, dev, str(e) or type(e).__name__)
 
     def _analyse(self, iq: np.ndarray):
-        if self._chf is None or self._det is None:
+        gw = self._chf if isinstance(self._chf, gateway.Gateway) else None      # not self.multi: that changes in another thread
+        if self._chf is None or (self._det is None and gw is None):
             return [], [], [], {}
-        ch = self._chf.process(iq)
+        if gw is not None:
+            before = gw.end
+            events = gw.process(iq)
+            c = self._shown(gw)
+            ch = gw.samples(c, gw.end - before)[1]
+            if not self._cring:                                # just switched to this channel: with what is known of its past
+                self._cn, ch = gw.samples(c, len(gw._x[0]) if gw.live else 0)
+        else:
+            ch = self._chf.process(iq)
         if len(ch):
             self._cring.append((self._cn, ch))
             self._cn += len(ch)
             self._cring_n += len(ch)
             while len(self._cring) > 1 and self._cring_n - len(self._cring[0][1]) >= CH_RING_SAMPLES:
                 self._cring_n -= len(self._cring.popleft()[1])
-        events = self._det.process(ch) or []
-        stats = self._det.stats()
+        if gw is not None:
+            stats = gw.stats(c)
+        else:
+            events = self._det.process(np.conj(ch) if self.phy["iq_inverted"] else ch) or []
+            stats = self._det.stats()
         self._stats = stats
         sf = self._sf_now()
         fs_ch = self._fs_ch
@@ -328,6 +371,19 @@ class LoraApp(SdrApp):
         # 'D': dechirped symbol windows
         dfr = self._dechirp_frames(ch, sf) if sf else []
         return lines, dfr, events, stats
+
+    def _shown(self, gw) -> int:
+        """Channel of ``gw`` for the channel views.  With ``follow`` it goes to where a frame begins, unless one is being shown."""
+        f = self.ch["freq_hz"]
+        c = min(range(len(gw.freqs)), key=lambda i: abs(gw.freqs[i] - f))
+        if gw.follow and gw.locked and gw.receiving(c) is None:
+            c = gw.locked[-1][0]
+        if gw.freqs[c] != f:
+            self.ch["freq_hz"] = gw.freqs[c]
+            self._cring.clear()
+            self._cring_n = 0
+            self._carry = np.zeros(0, dtype=np.complex64)
+        return c
 
     def _dechirp_frames(self, ch: np.ndarray, sf: int) -> list[bytes]:
         n = 1 << sf
@@ -369,14 +425,19 @@ class LoraApp(SdrApp):
 
     def _store(self, ev: dict, sf: int | None) -> dict:
         """Number a detector event, complete its decode and airtime, remember its spectra."""
-        pk = _clean(dict(ev))
+        ev = dict(ev)
+        kept, mat = ev.pop("_iq", None), ev.pop("_spectra", None)
+        if mat is None:
+            mat = getattr(self._det, "last_packet_spectra", None)
+        pk = _clean(ev)
         pk["id"] = self._next_id
         if not pk.get("freq_hz"):
             pk["freq_hz"] = self.ch["freq_hz"]      # the detector works in the channel domain
         pk.setdefault("bw", self.ch["bw"])
+        pk.setdefault("iq_inverted", self.phy["iq_inverted"])
         pk["fs_ch"] = self._fs_ch
         self._next_id += 1
-        self._keep_iq(pk)
+        self._keep_iq(pk, kept)
         syms = pk.get("symbols") or []
         dec = pk.get("decoded")
         if dec is None and syms:
@@ -386,6 +447,10 @@ class LoraApp(SdrApp):
                 log.debug("decode failed: %s", e)
                 dec = None
             pk["decoded"] = dec
+        imp = self.phy["implicit"]
+        if imp and syms and 7 <= pk["sf"] <= 12:
+            dec = _clean(decode_packet(syms, pk["sf"], pk["bw"], self.phy["ldro"], imp))
+            pk["decoded"] = dec
         air = None
         if dec and dec.get("header_ok"):
             try:
@@ -394,7 +459,6 @@ class LoraApp(SdrApp):
             except Exception:
                 air = None
         pk["airtime_ms"] = air if air is not None else pk.get("duration_ms")
-        mat = getattr(self._det, "last_packet_spectra", None)
         if mat is not None and syms and getattr(mat, "shape", (0, 0))[0] == len(syms):
             m = np.asarray(mat, dtype=np.float32)
             top = float(m.max())
@@ -402,7 +466,124 @@ class LoraApp(SdrApp):
             self._spectra[pk["id"]] = (u8.shape[0], u8.shape[1], u8.tobytes())
             while len(self._spectra) > SPECTRA_KEPT:
                 self._spectra.popitem(last=False)
+        pk["debug"] = self._analyse_packet(pk, self._spectra_u8(pk["id"]), update=True)
         return pk
+
+    # ------------------------------------------------------------ debug
+    def _spectra_u8(self, pid: int):
+        sp = self._spectra.get(pid)
+        if not sp:
+            return None
+        return np.frombuffer(sp[2], np.uint8).reshape(sp[0], sp[1])
+
+    def _analyse_packet(self, pk: dict, spec=None, *, update: bool = False, ignore_crc: bool = False,
+                        with_stages: bool = False) -> dict:
+        try:
+            with self._dbg_lock:
+                return _clean(dbg.analyse(pk, keys=self.keys, tracker=self.fcnt, mesh_channels=self.mesh_channels,
+                                          mesh_view=self.mesh, spec_u8=spec, update=update, ignore_crc=ignore_crc,
+                                          with_stages=with_stages))
+        except Exception as e:                       # the debug layer must never break packet capture
+            log.debug("debug analysis failed: %s", e)
+            return {"error": str(e), "network": "unknown"}
+
+    def _reanalyse_all(self) -> list:
+        """Replay every stored packet through fresh FCnt tracker / mesh view (after the keys changed)."""
+        with self._dbg_lock:
+            self.fcnt = lorawan.FCntTracker()
+            self.mesh = meshtastic.MeshView()
+            items = []
+            for pk in sorted(list(self.packets), key=lambda p: p["id"]):
+                pk["debug"] = self._analyse_packet(pk, self._spectra_u8(pk["id"]), update=True)
+                items.append({"id": pk["id"], "debug": pk["debug"]})
+        return items
+
+    def _set_keys(self, msg: dict) -> dict:
+        ks = lorawan.KeyStore()
+        for s in msg.get("lorawan") or []:
+            da = str(s.get("devaddr", "")).strip().replace("0x", "")
+            if not da:
+                continue
+            extra = {k: s[k] for k in ("f_nwk_s_int_key", "s_nwk_s_int_key", "nwk_s_enc_key") if s.get(k)}
+            ks.set_session(int(da, 16), s.get("nwk_skey"), s.get("app_skey"), **extra)
+        for a in msg.get("app_keys") or []:
+            ks.add_app_key(a.get("key"), str(a.get("label", ""))[:40])
+        chans = []
+        for m in msg.get("mesh") or []:
+            if str(m.get("name", "")).strip() or m.get("psk"):
+                chans.append(meshtastic.Channel(str(m.get("name", "")), m.get("psk") or "AQ=="))
+        with self._dbg_lock:
+            self.keys, self.mesh_channels = ks, chans
+        return {**ks.summary(), "mesh_channels": [c.name for c in chans]}
+
+    def _packet_iq(self, pid: int):
+        with self._dsp_lock:
+            got = self._iqs.get(pid)
+        return None if got is None else got[1]
+
+    def _decode_with(self, msg: dict) -> dict:
+        p = self._packet(int(msg["id"]))
+        if p is None:
+            raise ValueError("unknown packet id")
+        sf, bw = int(msg.get("sf") or p["sf"]), p["bw"]
+        inv = bool(msg.get("inverted", False))
+        syms, pseudo = p.get("symbols") or [], dict(p)
+        info = {}
+        if sf != p["sf"] or inv:
+            iq = self._packet_iq(p["id"])
+            if iq is None:
+                raise ValueError("the IQ of this packet is no longer retained (only the last %d packets)" % IQ_KEPT)
+            ev = dbg.redetect(iq, p["fs_ch"], bw, sf, inverted=inv, ldro=msg.get("ldro"))
+            if ev is None:
+                return {"type": "debug_decode", "id": p["id"], "error": "no packet found with SF%d%s" % (sf, ", inverted IQ" if inv else "")}
+            syms = ev["symbols"]
+            pseudo.update(sf=sf, symbols=syms, sync_word=ev.get("sync_word"), snr_db=ev["snr_db"], preamble_syms=ev["preamble_syms"])
+            info = {"redetected": True, "sync_word": ev.get("sync_word")}
+        explicit = bool(msg.get("explicit", True))
+        dec = dbg.decode_with(syms, sf, bw, explicit=explicit, length=msg.get("length"), cr=int(msg.get("cr") or 1),
+                              crc=bool(msg.get("crc", True)), ldro=msg.get("ldro"))
+        if dec is None:
+            return {"type": "debug_decode", "id": p["id"], "error": "implicit header needs a payload length"}
+        pseudo["decoded"] = _clean(dec)
+        ana = self._analyse_packet(pseudo, None, update=False, ignore_crc=bool(msg.get("ignore_crc")), with_stages=True)
+        return {"type": "debug_decode", "id": p["id"], "decoded": pseudo["decoded"], "debug": ana, **info}
+
+    def _auto_try(self, msg: dict) -> dict:
+        p = self._packet(int(msg["id"]))
+        if p is None:
+            raise ValueError("unknown packet id")
+        res = dbg.auto_try_symbols(p.get("symbols") or [], p["sf"], p["bw"]) if p["sf"] in range(7, 13) else []
+        if msg.get("iq"):
+            iq = self._packet_iq(p["id"])
+            if iq is None:
+                raise ValueError("the IQ of this packet is no longer retained")
+            res = dbg.auto_try_iq(iq, p["fs_ch"], p["bw"]) or res
+        for r in res:
+            pseudo = dict(p)
+            pseudo["decoded"] = r["decoded"]
+            r["decoded"] = _clean({k: r["decoded"].get(k) for k in ("ok", "header_ok", "header_checksum_ok", "length", "cr", "crc_present",
+                                                        "crc_ok", "payload_hex", "payload_ascii", "corrected", "uncorrectable")})
+        return {"type": "debug_autotry", "id": p["id"], "results": _clean(res)}
+
+    def _presets(self) -> dict:
+        regions = {}
+        for r, (lo, hi, sp) in meshtastic.REGIONS.items():
+            regions[r] = {"start_mhz": lo, "end_mhz": hi,
+                          "default": {n: meshtastic.slot_frequency(r, n) for n in meshtastic.PRESETS}}
+        plans = {k: {"name": v["name"], "default_up": v.get("default_up"), "channels": v.get("channels"), "rx2": v.get("rx2"),
+                     "dr": {str(d): list(x) for d, x in v["dr"].items()}, "note": v["note"],
+                     "up125": v.get("up125"), "up500": v.get("up500"), "down500": v.get("down500")}
+                 for k, v in lorawan.PLANS.items()}
+        return _clean({"groups": gateway.groups(), "meshtastic": {"presets": {n: {"sf": a, "bw": b, "cr": c, "note": meshtastic.PRESET_NOTES.get(n)}
+                                                  for n, (a, b, c) in meshtastic.PRESETS.items()},
+                                      "regions": regions, "sync_word": meshtastic.SYNC_WORD, "preamble": meshtastic.PREAMBLE},
+                       "lorawan": {"plans": plans, "sync_word": 0x34}, "sync_words": dbg.SYNC_CHOICES})
+
+    def _export_packet(self, p: dict) -> dict:
+        d = {k: v for k, v in p.items()}
+        d["payload_hex"] = (p.get("decoded") or {}).get("payload_hex")
+        d["debug"] = self._analyse_packet(p, self._spectra_u8(p["id"]), update=False, with_stages=True)
+        return _clean(d)
 
     def _ring_slice(self, i0: int, i1: int):
         """Channel IQ [i0, i1) from the rolling ring (clipped to what is still there): (start index, array) or None."""
@@ -418,13 +599,14 @@ class LoraApp(SdrApp):
             return None
         return first, (np.concatenate(parts) if len(parts) > 1 else parts[0].copy())
 
-    def _keep_iq(self, pk: dict) -> None:
+    def _keep_iq(self, pk: dict, got=None) -> None:
         """Retain the channel IQ of a packet (one symbol of margin each side) for the chirp view. Under _dsp_lock."""
         st, en = pk.get("start_sample"), pk.get("end_sample")
         if st is None or en is None or not pk.get("fs_ch"):
             return
         ns = int(round((1 << int(pk["sf"])) * pk["fs_ch"] / pk["bw"]))
-        got = self._ring_slice(int(st) - ns, int(en) + ns)
+        if got is None:
+            got = self._ring_slice(int(st) - ns, int(en) + ns)
         if got is None:
             return
         self._iqs[pk["id"]] = got
@@ -506,6 +688,8 @@ class LoraApp(SdrApp):
         for pk in packets:
             self.packets.append(pk)
         msgs = [_dumps({"type": "packet", **pk}) for pk in packets]
+        if any((pk.get("debug") or {}).get("network") == "meshtastic" for pk in packets):
+            msgs.append(_dumps({"type": "mesh", **self.mesh.snapshot(time.time())}))
         if done is not None:
             self._finish_capture(done, msgs)
         for c in live:
@@ -558,6 +742,9 @@ class LoraApp(SdrApp):
                             "fixed_sf": ch["sf"] != "auto", "fs_ch": self._fs_ch, "out_of_span": self._out_of_span},
                 "stats": {"noise_db": st.get("noise_db"), "activity": st.get("activity"), "best_sf": st.get("best_sf"),
                           "sf_confidence": st.get("sf_confidence"), "sf_scores": scores, "cfo_hz": st.get("cfo_hz")},
+                "multi": {**self.multi, "channels": self._chf.channels()} if self.multi and isinstance(self._chf, gateway.Gateway) else None,
+                "phy": dict(self.phy), "keys": self.keys.summary(),
+                "mesh_channels": [c.name for c in self.mesh_channels],
                 "clients": len(self.clients), "error": self.error}
 
     def _state_json(self) -> str:
@@ -612,6 +799,61 @@ class LoraApp(SdrApp):
         await asyncio.get_running_loop().run_in_executor(None, self._apply_hw, msg)
         self._broadcast_state()
 
+    async def _set_multi(self, msg: dict) -> None:
+        """Listen to all the channels of a plan (or of a list) at once, or go back to one."""
+        old, ch = self.multi, dict(self.ch)
+        plan, freqs = msg.get("plan"), msg.get("channels")
+        if plan is None and freqs is None:
+            self.multi = None
+            self._rebuild()
+            return self._broadcast_state()
+        if freqs is None:
+            g = next((g for g in gateway.groups() if g["id"] == plan), None)
+            if g is None:
+                raise ValueError(f"unknown channel plan {plan!r}")
+            freqs = g["channels"]
+        else:
+            plan, freqs = None, sorted({float(f) for f in freqs})
+            if not 1 <= len(freqs) <= gateway.MAX_CHANNELS or not all(MIN_FREQ <= f <= MAX_FREQ for f in freqs):
+                raise ValueError(f"channels must be 1..{gateway.MAX_CHANNELS} frequencies in Hz")
+        direction = msg.get("direction") or (old or {}).get("direction") or "up"
+        if direction not in gateway.DIRECTIONS:
+            raise ValueError(f"direction must be one of {', '.join(gateway.DIRECTIONS)}")
+        center, rate = gateway.tuning(freqs, 125000, SAMPLE_RATES)
+        self.multi = {"plan": plan, "channels": [float(f) for f in freqs], "direction": direction, "follow": bool(msg.get("follow", True))}
+        self.ch["bw"] = 125000
+        if self.ch["freq_hz"] not in self.multi["channels"]:
+            self.ch["freq_hz"] = self.multi["channels"][0]
+        hw = self.hw
+        lo, hi = min(freqs) - 62500, max(freqs) + 62500
+        fits = max(hi - hw["center_hz"], hw["center_hz"] - lo) <= USABLE_SPAN * hw["sample_rate"]
+        try:
+            if not fits:
+                await self._hardware({"center_hz": center, **({"sample_rate": rate} if rate != hw["sample_rate"] else {})})
+            else:
+                self._rebuild()
+        except Exception:                            # e.g. a receiver shared with another application: go on as before
+            self.multi, self.ch = old, ch
+            self._rebuild()
+            self._broadcast_state()
+            raise
+        self._broadcast_state()
+
+    def _focus(self, msg: dict) -> None:
+        if not self.multi:
+            raise ValueError("only one channel is being received")
+        if "freq_hz" in msg:
+            f = float(msg["freq_hz"])
+            with self._dsp_lock:
+                self.ch["freq_hz"] = min(self.multi["channels"], key=lambda c: abs(c - f))
+                self._cring.clear()
+                self._cring_n = 0
+                self._carry = np.zeros(0, dtype=np.complex64)
+        self.multi["follow"] = bool(msg.get("follow", False))
+        if isinstance(self._chf, gateway.Gateway):
+            self._chf.follow = self.multi["follow"]
+        self._broadcast_state()
+
     async def _channel(self, msg: dict) -> None:
         ch = self.ch
         f = float(msg["freq_hz"]) if msg.get("freq_hz") is not None else ch["freq_hz"]
@@ -620,10 +862,20 @@ class LoraApp(SdrApp):
             raise ValueError("freq_hz out of range")
         if bw not in BANDWIDTHS:
             raise ValueError(f"bw must be one of {BANDWIDTHS}")
+        old, many = dict(ch), self.multi
+        self.multi = None                            # choosing a channel ends the reception of all of them
         ch["freq_hz"], ch["bw"] = f, bw
         fs, center = self.hw["sample_rate"], self.hw["center_hz"]
-        if abs(f - center) > USABLE_SPAN * fs - bw / 2:
-            await self._hardware({"center_hz": f + 0.25 * fs})
+        reach = USABLE_SPAN * fs - bw / 2
+        if abs(f - center) > reach:
+            try:
+                await self._hardware({"center_hz": f + max(0.0, min(0.25 * fs, reach))})      # 500 kHz do not fit a quarter away
+            except TuningRefused:                    # shared receiver: go on with the channel we had
+                ch.update(old)
+                self.multi = many
+                self._rebuild()
+                self._broadcast_state()
+                raise
         else:
             self._rebuild()
             self._broadcast_state()
@@ -665,6 +917,11 @@ class LoraApp(SdrApp):
         app.router.add_get(r"/api/capture/{id:\d+}.cu8", self._api_capture)
         app.router.add_get(r"/api/packets/{id:\d+}/chirps", self._api_chirps)
         app.router.add_get("/api/chirps/live", self._api_chirps)
+        app.router.add_get("/api/debug/presets", self._api_presets)
+        app.router.add_get("/api/debug/export.json", self._api_export_all)
+        app.router.add_get(r"/api/packets/{id:\d+}/export.json", self._api_export)
+        app.router.add_get(r"/api/packets/{id:\d+}/payload.hex", self._api_hex)
+        app.router.add_get(r"/api/packets/{id:\d+}/iq.cu8", self._api_iq)
         if STATIC_DIR.is_dir():
             app.router.add_static("/static/", STATIC_DIR, follow_symlinks=False)
         return app
@@ -715,6 +972,37 @@ class LoraApp(SdrApp):
         except ValueError as e:
             raise web.HTTPBadRequest(text=str(e))
         return web.json_response(body)
+
+    async def _api_presets(self, request: web.Request):
+        return web.json_response(self._presets())
+
+    async def _api_export(self, request: web.Request):
+        p = self._packet(int(request.match_info["id"]))
+        if p is None:
+            raise web.HTTPNotFound()
+        pid = p["id"]
+        return web.Response(text=json.dumps(self._export_packet(p), indent=1), content_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="lora-packet-{pid}.json"'})
+
+    async def _api_export_all(self, request: web.Request):
+        items = [self._export_packet(p) for p in list(self.packets)]
+        return web.Response(text=json.dumps(items), content_type="application/json",
+                            headers={"Content-Disposition": 'attachment; filename="lora-packets-debug.json"'})
+
+    async def _api_hex(self, request: web.Request):
+        p = self._packet(int(request.match_info["id"]))
+        if p is None:
+            raise web.HTTPNotFound()
+        return web.Response(text=((p.get("decoded") or {}).get("payload_hex") or "") + "\n", content_type="text/plain")
+
+    async def _api_iq(self, request: web.Request):
+        p = self._packet(int(request.match_info["id"]))
+        iq = None if p is None else self._packet_iq(p["id"])
+        if iq is None:
+            raise web.HTTPNotFound(text="IQ of this packet is not retained")
+        name = f"lora_packet{p['id']}_{int(p['freq_hz'])}Hz_{int(p['fs_ch'])}sps_sf{p['sf']}_bw{int(p['bw'])}.cu8"
+        return web.Response(body=dbg.to_cu8(iq), content_type="application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     async def _api_capture(self, request: web.Request):
         cap = self.captures.get(int(request.match_info["id"]))
@@ -807,7 +1095,39 @@ class LoraApp(SdrApp):
                 raise ValueError(str(e).strip("'\""))
             c.ctl.append(_dumps({"type": "chirps", **body}))
             c.wake.set()
+        elif kind == "debug_list":
+            c.ctl.append(_dumps({"type": "debug_list", "packets": list(self.packets)[-200:]}))
+            c.ctl.append(_dumps({"type": "mesh", **self.mesh.snapshot(time.time())}))
+            c.wake.set()
+        elif kind == "debug_get":
+            p = self._packet(int(msg["id"]))
+            if p is None:
+                raise ValueError("unknown packet id")
+            ana = self._analyse_packet(p, self._spectra_u8(p["id"]), ignore_crc=bool(msg.get("ignore_crc")), with_stages=True)
+            c.ctl.append(_dumps({"type": "debug_detail", "id": p["id"], "debug": ana}))
+            c.wake.set()
+        elif kind == "debug_keys":
+            summary = self._set_keys(msg)
+            items = await asyncio.get_running_loop().run_in_executor(None, self._reanalyse_all)
+            self._broadcast(_dumps({"type": "debug_update", "items": items, "keys": summary}))
+            self._broadcast(_dumps({"type": "mesh", **self.mesh.snapshot(time.time())}))
+            self._broadcast_state()
+        elif kind == "debug_decode":
+            res = await asyncio.get_running_loop().run_in_executor(None, self._decode_with, msg)
+            c.ctl.append(_dumps(res))
+            c.wake.set()
+        elif kind == "debug_autotry":
+            res = await asyncio.get_running_loop().run_in_executor(None, self._auto_try, msg)
+            c.ctl.append(_dumps(res))
+            c.wake.set()
+        elif kind == "mesh_get":
+            c.ctl.append(_dumps({"type": "mesh", **self.mesh.snapshot(time.time())}))
+            c.wake.set()
+        elif kind == "mesh_reset":
+            self.mesh = meshtastic.MeshView()
+            self._broadcast(_dumps({"type": "mesh", **self.mesh.snapshot(time.time())}))
         elif kind == "clear":
+            self.fcnt = lorawan.FCntTracker()
             self.packets.clear()
             self._spectra.clear()
             with self._dsp_lock:
@@ -819,6 +1139,10 @@ class LoraApp(SdrApp):
             await self._hardware({k: msg[k] for k in ("center_hz", "sample_rate", "gain", "ppm") if k in msg})
         elif kind == "channel":
             await self._channel(msg)
+        elif kind == "multi":
+            await self._set_multi(msg)
+        elif kind == "focus":
+            self._focus(msg)
         elif kind == "sf":
             sf = msg.get("sf", "auto")
             if sf != "auto":
@@ -835,6 +1159,23 @@ class LoraApp(SdrApp):
                 if not 0 <= sw <= 255:
                     raise ValueError("sync_word must be 0..255")
             self.ch["sync_word"] = sw
+            self._rebuild()
+            self._broadcast_state()
+        elif kind == "phy_options":
+            o = dict(self.phy)
+            if "iq_inverted" in msg:
+                o["iq_inverted"] = bool(msg["iq_inverted"])
+            if "ldro" in msg:
+                o["ldro"] = None if msg["ldro"] is None else bool(msg["ldro"])
+            if "implicit" in msg:
+                im = msg["implicit"]
+                if im:
+                    ln, cr = int(im["length"]), int(im["cr"])
+                    if not (1 <= ln <= 255 and 1 <= cr <= 4):
+                        raise ValueError("implicit header: length 1..255, cr 1..4")
+                    im = {"length": ln, "cr": cr, "crc": bool(im.get("crc", True))}
+                o["implicit"] = im or None
+            self.phy = o
             self._rebuild()
             self._broadcast_state()
         elif kind == "record":

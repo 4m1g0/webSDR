@@ -8,7 +8,8 @@ from __future__ import annotations
 
 # app id -> (icon, name) for the labels the UI shows
 APPS = {"fm": ("📻", "FM radio"), "tetra": ("📡", "TETRA"), "lora": ("〰️", "LoRa"), "adsb": ("✈️", "ADS-B"),
-        "aprs": ("📍", "APRS"), "ism": ("🌡️", "433 sensors")}
+        "aprs": ("📍", "APRS"), "ism": ("🌡️", "433 sensors"), "sat": ("🛰️", "Satellites"),
+        "ais": ("🚢", "AIS"), "dmr": ("📟", "DMR"), "sonde": ("🎈", "Radiosondes")}
 MODE_NAMES = {"wfm": "WFM", "nfm": "NFM", "am": "AM"}
 
 
@@ -47,6 +48,7 @@ def suggest(freq_hz: float, bw_hz: float | None = None, duty: float | None = Non
         add("fm", "nfm", "Narrow FM voice", 0.15, "unlikely in the airband")
     elif _between(f, 137.0, 138.0):
         add(None, None, "Weather satellite (APT/LRPT)", 0.7 if 20e3 <= bw <= 150e3 else 0.4, "weather satellite band")
+        add("sat", None, "Satellite passes (Meteor LRPT / NOAA APT)", 0.6, "weather satellite band: pass prediction, Doppler tracking and decoding")
         add("fm", "wfm", "Listen as wide FM", 0.3, "no image decoder in WebSDR")
     elif _between(f, 144.0, 146.0):
         if abs(f - 144.800) <= 0.0125 or abs(f - 144.390) <= 0.0125:
@@ -54,30 +56,39 @@ def suggest(freq_hz: float, bw_hz: float | None = None, duty: float | None = Non
             add("fm", "nfm", "Narrow FM voice", 0.3, "could also be voice")
         elif _between(f, 145.8, 145.9):
             add("aprs", "nfm", "APRS / satellites (ISS)", 0.55, "amateur satellite sub-band")
+            if abs(f - 145.800) <= 0.0125:
+                add("sat", None, "ISS SSTV (special events)", 0.5, "145.800 MHz: ISS amateur SSTV, Doppler-tracked passes")
             add("fm", "nfm", "Narrow FM voice", 0.7, "amateur satellite sub-band")
         else:
             add("fm", "nfm", "2 m amateur (FM)", 0.85, "2 m band")
             add("aprs", "nfm", "APRS", 0.15, "only on 144.800 MHz")
     elif _between(f, 156.0, 162.1):
         if abs(f - 161.975) <= 0.0125 or abs(f - 162.025) <= 0.0125:
-            add(None, None, "AIS (ships)", 0.8, "AIS channels 161.975 / 162.025 MHz")
+            add("ais", None, "AIS (ships)", 0.9, "AIS channels 161.975 / 162.025 MHz")
         add("fm", "nfm", "Marine VHF radio", 0.8, "marine VHF band")
     elif _between(f, 380.0, 400.0):
         add("tetra", None, "TETRA (emergency)", 0.85 if (mid or bw == 0) else 0.45,
             "TETRA emergency services band and ~25 kHz carrier")
         add("fm", "nfm", "Narrow FM voice", 0.25, "analogue alternative")
+    elif _between(f, 400.0, 406.0):
+        if bw < 40e3:
+            add("sonde", None, "Radiosonde (weather balloon)", 0.8 if steady or duty is None else 0.6, "radiosonde band, narrow continuous carrier")
+        add("fm", "nfm", "Narrow FM voice", 0.2, "unlikely in the radiosonde band")
     elif _between(f, 410.0, 430.0) or _between(f, 450.0, 470.0):
         if mid:
             add("tetra", None, "TETRA", 0.7 + (0.1 if steady else 0.0), "~25 kHz carrier in TETRA/PMR band")
             add("fm", "nfm", "Analogue PMR (FM)", 0.5, "could also be 25 kHz analogue voice")
         elif narrow:
             add("fm", "nfm", "Analogue PMR (FM)", 0.85, "narrow bandwidth: FM voice")
+            add("dmr", None, "DMR", 0.5, "12.5 kHz channel: it may be digital")
             add("tetra", None, "TETRA", 0.1, "too narrow for TETRA")
         else:
             add("tetra", None, "TETRA", 0.45, "TETRA/PMR band")
             add("fm", "nfm", "Analogue PMR (FM)", 0.45, "TETRA/PMR band")
     elif _between(f, 430.0, 440.0) and not _between(f, 433.05, 434.79):
         add("fm", "nfm", "70 cm amateur", 0.75, "70 cm band")
+        if narrow:
+            add("dmr", None, "DMR", 0.4, "12.5 kHz channel: it may be a digital repeater")
         if mid:
             add("tetra", None, "TETRA", 0.3, "~25 kHz bandwidth")
     elif _between(f, 433.05, 434.79):
@@ -89,6 +100,8 @@ def suggest(freq_hz: float, bw_hz: float | None = None, duty: float | None = Non
             add("lora", None, "LoRa 433", 0.6, "LoRa-like bandwidth in the 433 MHz ISM band")
     elif _between(f, 446.0, 446.2):
         add("fm", "nfm", "PMR446 (FM)", 0.9, "PMR446 band")
+        if f >= 446.1 and (narrow or bw == 0):
+            add("dmr", None, "DMR (dPMR446 / DMR446)", 0.4, "digital half of the PMR446 band")
     elif _between(f, 470.0, 790.0) and bw >= 4e6:
         add(None, None, "Digital TV (DVB-T)", 0.8, "several MHz wide in the TV band")
     elif _between(f, 863.0, 870.0) or _between(f, 902.0, 928.0):

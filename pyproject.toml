@@ -2,11 +2,14 @@
 name = "web-sdr"
 version = "0.2.0"
 description = "Multi-app web SDR for RTL-SDR: FM listening with spectrum/waterfall and a TETRA decoder"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*", "NOTICE.md"]
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "aiohttp"]
+dependencies = ["numpy", "scipy", "aiohttp", "ctranslate2>=4.0", "tokenizers>=0.21,<0.24"]   # last two: Whisper speech-to-text (Scanner)
 
 [project.optional-dependencies]
 test = ["pytest"]
+stt = []                       # kept so "pip install -e .[stt]" still works: Whisper is a regular dependency now
 
 [project.scripts]
 websdr = "websdr.cli:main"
@@ -16,10 +19,8 @@ tetra-sdr = "tetra_sdr.cli:main"
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["tetra_sdr", "tetra_sdr.web", "websdr", "websdr.apps", "websdr.apps.fm", "websdr.apps.tetra"]
+[tool.setuptools.packages.find]
+include = ["tetra_sdr*", "websdr*"]      # every sub-package (apps, rtl433 devices, ...) without listing them by hand
 
 [tool.setuptools.package-data]
-"tetra_sdr.web" = ["static/*"]
-"websdr" = ["static/*"]
-"websdr.apps.fm" = ["static/*"]
+"*" = ["static/*", "static/**/*"]        # each app's web UI

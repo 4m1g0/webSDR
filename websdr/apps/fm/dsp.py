@@ -7,8 +7,9 @@ same samples.
 * ``SpectrumAnalyzer`` -- Hann FFT, averaged, smoothed, mapped to uint8
   (``dB = -130 + v * 0.5``), FFT-shifted (index nbins/2 is the centre).
 * ``Demodulator`` -- software VFO inside the captured band: mixer with
-  continuous phase -> decimating FIR -> WFM (+stereo) / NFM (+squelch) / AM ->
-  48 kHz audio.  In WFM the demodulator also owns an ``RdsDecoder`` (``rds``) fed with the MPX; the MPX of the last block is
+  continuous phase -> decimating FIR -> WFM (+stereo) / NFM (+squelch) / AM / USB / LSB ->
+  48 kHz audio.  SSB uses the phase (analytic signal) method: a one-sided complex band-pass at the VFO (the suppressed carrier,
+  i.e. the dial frequency) selects the wanted sideband, the real part is the audio, a slow AGC levels it.  In WFM the demodulator also owns an ``RdsDecoder`` (``rds``) fed with the MPX; the MPX of the last block is
   available as ``last_mpx`` (no copy) at ``mpx_rate``.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import numpy as np
 from scipy import fft as sfft
 from scipy import signal
 
+from ...dsp import FirDecimator
 from .rds import RdsDecoder
 
 AUDIO_RATE = 48000
@@ -29,8 +31,13 @@ NBINS = 1024
 
 PILOT_HZ = 19000.0
 WFM_DEVIATION = 75000.0
-MODES = ("wfm", "nfm", "am")
-DEFAULT_BANDWIDTH = {"wfm": 200000.0, "nfm": 12500.0, "am": 10000.0}
+MODES = ("wfm", "nfm", "am", "usb", "lsb")
+DEFAULT_BANDWIDTH = {"wfm": 200000.0, "nfm": 12500.0, "am": 10000.0, "usb": 2400.0, "lsb": 2400.0}
+SSB_MODES = ("usb", "lsb")
+SSB_LOW_CUT_HZ = 300.0           # lower edge of the SSB audio passband; the upper edge is the bandwidth
+SSB_TAPS = 255
+SSB_AGC_MAX = 2000.0             # maximum AGC gain (66 dB)
+SSB_AGC_TARGET = 0.5             # audio peak the AGC aims at
 
 
 # ---------------------------------------------------------------- filters
@@ -62,6 +69,7 @@ class Resampler:
         self.hist = -(-hist // self.down) * self.down
         self._start = self.up * self.hist // self.down
         self._buf: np.ndarray | None = None
+        self._fast: FirDecimator | None = None        # complex input, plain decimation
         self.delay = (len(self.h) - 1) / 2 / self.up  # group delay, input samples
 
     def process(self, x: np.ndarray) -> np.ndarray:
@@ -69,11 +77,16 @@ class Resampler:
         if self._buf is None:
             dt = np.complex64 if np.iscomplexobj(x) else np.float32
             self._buf = np.zeros(self.hist, dtype=dt)
+            if dt is np.complex64 and self.up == 1 and len(self.h) >= 16:
+                self._fast = FirDecimator(self.h, self.down)
         buf = np.concatenate((self._buf, x.astype(self._buf.dtype, copy=False)))
         n = (len(buf) - self.hist) // self.down * self.down
         if n <= 0:
             self._buf = buf
             return np.zeros(0, dtype=buf.dtype)
+        if self._fast is not None:
+            self._buf = buf[n:]
+            return self._fast.run(buf, self.hist, n // self.down)
         y = signal.upfirdn(self.h, buf[: self.hist + n], self.up, self.down)
         out = y[self._start: self._start + self.up * n // self.down]
         self._buf = buf[n:]
@@ -158,6 +171,7 @@ class Demodulator:
         self.squelch_open = True
         self.mode = "wfm"
         self.bandwidth_hz = DEFAULT_BANDWIDTH["wfm"]
+        self._agc_gain: float | None = None
         self._phase = 0.0            # mixer phase, radians (continuous)
         self._rot: tuple | None = None  # cache (n, offset) -> rotator
         self._hold = 0.0
@@ -187,11 +201,12 @@ class Demodulator:
             self.bandwidth_hz = float(bandwidth_hz)
         fs, bw = self.sample_rate, self.bandwidth_hz
         wide = self.mode == "wfm"
+        ssb = self.mode in SSB_MODES
         target = max(1.25 * bw, 192000.0) if wide else max(96000.0, 2.5 * bw)
         self._m1 = max(1, int(fs // target))
         self._fs1 = fs / self._m1
-        pass1 = bw / 2
-        stop1 = max(self._fs1 - bw / 2, pass1 * 1.2)
+        pass1 = bw * 1.1 + 200.0 if ssb else bw / 2      # SSB: one-sided, so the channel filter must cover the whole passband
+        stop1 = max(self._fs1 - pass1, pass1 * 1.2)
         self._dec1 = Resampler(lowpass_taps(fs, pass1, stop1), 1, self._m1)
         self._prev = np.complex64(1)        # discriminator state
         self._dc = None                      # AM carrier estimate (filter state)
@@ -209,7 +224,18 @@ class Demodulator:
         self.rds = RdsDecoder(self._fs1) if wide and self.rds_enabled and self._fs1 >= 125000.0 else None
         frac = Fraction(AUDIO_RATE * self._m1, int(round(fs)))
         up, down = frac.numerator, frac.denominator
-        if wide:
+        self._agc_gain = None
+        if ssb:
+            n = np.arange(SSB_TAPS) - SSB_TAPS // 2
+            sign = 1.0 if self.mode == "usb" else -1.0
+            half = max(50.0, (bw - SSB_LOW_CUT_HZ) / 2.0)
+            lp = signal.firwin(SSB_TAPS, half, window=("kaiser", 7.0), fs=self._fs1)
+            self._ssb_h = (lp * np.exp(1j * 2 * math.pi * sign * (half + SSB_LOW_CUT_HZ) * n / self._fs1)).astype(np.complex64)
+            self._ssb_zi = np.zeros(SSB_TAPS - 1, dtype=np.complex64)
+            self._ssb_skip = SSB_TAPS // 2                      # FIR group delay, dropped so the output starts at sample 0
+            self._rs_mono = Resampler(lowpass_taps(self._fs1 * up, 0.45 * AUDIO_RATE if bw > 8000 else 4500.0, 0.5 * AUDIO_RATE),
+                                      up, down)
+        elif wide:
             h = lowpass_taps(self._fs1 * up, 15000.0, 19500.0, atten=55.0)
             self._rs_mono = Resampler(h, up, down)
             self._rs_diff = Resampler(h, up, down)
@@ -294,6 +320,8 @@ class Demodulator:
         elif self.mode == "nfm":
             out = self._rs_mono.process(self._discriminator(y, self.bandwidth_hz / 2.5)) * 0.9
             out = self._gated(out)
+        elif self.mode in SSB_MODES:
+            out = self._gated(self._ssb(y))
         else:
             out = self._gated(self._am(y))
         return out.astype(np.float32, copy=False)
@@ -315,6 +343,33 @@ class Demodulator:
             dc, self._dc = signal.lfilter([self._am_a], [1.0, self._am_a - 1.0], env, zi=self._dc)
             env = (env - dc) / (dc + 1e-9)
         return self._rs_mono.process(env.astype(np.float32))
+
+    def _ssb(self, y: np.ndarray) -> np.ndarray:
+        if not len(y):
+            return np.zeros(0, dtype=np.float32)
+        z, self._ssb_zi = signal.lfilter(self._ssb_h, 1.0, y, zi=self._ssb_zi)
+        z = z.astype(np.complex64, copy=False)
+        if self._ssb_skip:
+            k = min(self._ssb_skip, len(z))
+            z, self._ssb_skip = z[k:], self._ssb_skip - k
+        if not len(z):
+            return np.zeros(0, dtype=np.float32)
+        self.level_db = _db(float((z.real ** 2 + z.imag ** 2).mean()))     # power of the selected sideband only
+        return self._agc(self._rs_mono.process(z.real.astype(np.float32)))
+
+    def _agc(self, x: np.ndarray) -> np.ndarray:
+        """Block AGC: fast attack, ~1 s release, gain ramped inside the block."""
+        n = len(x)
+        if not n:
+            return x
+        target = min(SSB_AGC_MAX, SSB_AGC_TARGET / (float(np.abs(x).max()) + 1e-9))
+        g0 = target if self._agc_gain is None else self._agc_gain
+        if target < g0:
+            g1 = target
+        else:
+            g1 = g0 + (target - g0) * (1.0 - math.exp(-n / AUDIO_RATE / 1.0))
+        self._agc_gain = g1
+        return x * np.linspace(g0, g1, n, dtype=np.float32)
 
     def process_rds(self, iq: np.ndarray) -> None:
         """WFM without audio: only the channel filter, the level and the RDS decoder run (no stereo / resampling)."""

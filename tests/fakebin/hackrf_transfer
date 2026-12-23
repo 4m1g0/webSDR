@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Stand-in for hackrf_transfer: logs its arguments; RX (-r) streams a tone as int8 IQ at the requested rate, paced;
+TX (-t -) reads stdin until EOF and appends it to $FAKE_TX_DUMP."""
+import os, sys, time, numpy as np
+a = sys.argv[1:]
+open(os.environ["FAKE_LOG"], "a").write(" ".join(a) + "\n")
+if os.environ.get("FAKE_FAIL"):
+    sys.stderr.write("hackrf_open() failed: HACKRF_ERROR_NOT_FOUND (-5)\n"); sys.exit(1)
+if "-t" in a:                                     # TX mode: take int8 IQ from stdin, keep what arrived in FAKE_TX_DUMP
+    dump = os.environ.get("FAKE_TX_DUMP")
+    out = open(dump, "ab") if dump else None
+    while True:
+        d = sys.stdin.buffer.read1(65536)
+        if not d:
+            break
+        if out:
+            out.write(d); out.flush()
+    sys.exit(0)
+fs = float(a[a.index("-s") + 1]); n = 0; blk = 16384
+while True:
+    k = np.arange(n, n + blk)
+    z = 100 * np.exp(2j * np.pi * 0.05 * k)          # tone at 0.05 * fs
+    out = np.empty(2 * blk, np.int8); out[0::2] = z.real; out[1::2] = z.imag
+    try:
+        sys.stdout.buffer.write(out.tobytes()); sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        break
+    n += blk; time.sleep(blk / fs)

@@ -225,11 +225,12 @@ class RadioWorker(threading.Thread):
 
     def __init__(self, hub, *, freq_hz: float | None = None, file: str | None = None, rate: float | None = None,
                  fmt: str | None = None, offset: float | None = None, gain: float | None = None, ppm: int = 0,
-                 device: int = 0, speed: float = 1.0, speech=None):
+                 device: int = 0, speed: float = 1.0, speech=None, sdr_device=None):
         super().__init__(name="radio", daemon=True)
         self.hub, self.freq_hz, self.file, self.rate, self.fmt = hub, freq_hz, file, rate, fmt
         self.offset, self.gain, self.ppm, self.device, self.speed = offset, gain, ppm, device, speed
         self.speech = speech
+        self.sdr_device = sdr_device           # a pooled HackRF / Pluto device instead of rtl_sdr (set by the websdr shell)
         self._stop_flag = threading.Event()
         self.error: str | None = None
         self.decoder = None
@@ -267,6 +268,10 @@ class RadioWorker(threading.Thread):
                     fs = 72000
                 n = 262_144 - 262_144 % int(fs // 72000)
                 raw = (x[i:i + n] for i in range(0, len(x), n))
+            elif self.sdr_device is not None:
+                src = sources.DeviceSource(self.sdr_device, self.freq_hz, int(self.rate or sources.DEFAULT_RATE), self.gain, self.ppm,
+                                           sources.DEFAULT_OFFSET if self.offset is None else self.offset)
+                fs, offset, raw, closer = src.rate, src.offset_hz, src.blocks(), src.close
             else:
                 src = sources.RtlSdrSource(self.freq_hz, rate=int(self.rate or sources.DEFAULT_RATE), gain=self.gain,
                                            ppm=self.ppm,
@@ -366,9 +371,9 @@ class DemoSource(threading.Thread):
 
     def _net(self, ok=0):
         self.hub.set_net({"synced": True, "mode": "TMO", "mcc": 214, "mnc": 9, "cc": 17, "la": 4242,
-                          "freq_hz": 420_150_000, "encryption": False, "bursts_ok": ok, "bursts_bad": 3,
+                          "freq_hz": 392_500_000, "encryption": False, "bursts_ok": ok, "bursts_bad": 3,
                           "traffic_slots": ok // 4, "freq_error_hz": 874.0, "source": "demo",
-                          "carrier": "400.000 MHz (demo)"})
+                          "carrier": "392.500 MHz (demo)"})
 
     def _event(self, kind, text, **data):
         self.hub.on_event(Event(kind, text, data))

@@ -11,10 +11,11 @@
   <div class="freqbox">
     <div id="digits" class="digits" title="Mouse wheel over a digit, or click its upper/lower half"></div>
     <div class="freqsub">
-      <input id="freqIn" class="freqin" type="text" inputmode="decimal" placeholder="MHz" title="Type a frequency in MHz and press Enter" size="9">
+      <input id="freqIn" class="freqin" type="text" inputmode="decimal" placeholder="MHz" title="Type a frequency in MHz (SSB: a number above 3000 is kHz) and press Enter" size="9">
       <button class="btn small" id="stepDn" title="Step down">−</button>
       <button class="btn small" id="stepUp" title="Step up">+</button>
       <select id="step" title="Tuning step">
+        <option value="10">10 Hz</option><option value="100">100 Hz</option><option value="1000">1 kHz</option>
         <option value="5000">5 kHz</option><option value="12500">12.5 kHz</option><option value="25000">25 kHz</option>
         <option value="100000" selected>100 kHz</option><option value="1000000">1 MHz</option>
       </select>
@@ -24,7 +25,7 @@
   <div class="group">
     <div class="lbl">Mode</div>
     <div class="seg" id="modes">
-      <button data-mode="wfm">WFM</button><button data-mode="nfm">NFM</button><button data-mode="am">AM</button>
+      <button data-mode="wfm">WFM</button><button data-mode="nfm">NFM</button><button data-mode="am">AM</button><button data-mode="usb">USB</button><button data-mode="lsb">LSB</button>
     </div>
     <select id="bw" title="Channel bandwidth"></select>
   </div>
@@ -76,13 +77,18 @@
 <div id="errBox" class="banner err hidden"></div>
 
 <div class="body">
+  <div class="main">
   <section class="analyzer" id="analyzer">
     <div class="specwrap" id="specwrap">
       <canvas id="spec"></canvas>
       <div class="hover" id="hover"></div>
     </div>
     <canvas id="axis"></canvas>
-    <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas></div>
+    <div class="wfwrap" id="wfwrap"><canvas id="wf"></canvas>
+      <div class="selband hidden" id="selBand"></div><div class="selband loop hidden" id="loopBand"></div>
+      <div class="playline hidden" id="playLine"><span id="playTag"></span></div>
+      <canvas id="tcol" title="Time axis: drag to move through time, wheel to scroll"></canvas>
+    </div>
     <div class="vfo" id="vfo"><i></i><span class="vfolbl" id="vfoLbl"></span></div>
     <div class="tools">
       <label class="tl">dB <input type="number" id="dbLo" value="-110" step="5"> to <input type="number" id="dbHi" value="-20" step="5"></label>
@@ -92,19 +98,59 @@
     </div>
   </section>
 
+  <section class="rewind" id="rewind">
+    <div class="rwrow">
+      <button class="btn small" id="rwBack" title="Go back 10 s (enters rewind mode)">⏪ 10 s</button>
+      <button class="btn small" id="rwPlay" title="Play / pause the recorded past (Space)">▶ Play</button>
+      <button class="btn small" id="rwFwd" title="Go forward 10 s">10 s ⏩</button>
+      <span id="rwPos" class="rwpos num">LIVE</span>
+      <canvas id="scrub" title="Recorded time: click or drag to seek"></canvas>
+      <button class="btn live on" id="rwLive" title="Return to the live signal">● LIVE</button>
+    </div>
+    <div class="rwrow">
+      <button class="btn small" id="rwSelBtn" title="Drag on the waterfall to select a time range (enters rewind mode)">✂ Select</button>
+      <span class="muted">Last</span>
+      <button class="btn small" id="rwL10">10 s</button><button class="btn small" id="rwL30">30 s</button><button class="btn small" id="rwL60">1 min</button>
+      <button class="btn small" id="rwHere" title="From the playhead to now">Here → now</button>
+      <button class="btn small" id="rwLoop" title="Loop the selected range while playing">⟲ Loop</button>
+      <span id="rwSel" class="rwsel muted">no selection</span>
+      <button class="btn small" id="rwSelClr" title="Clear the selection">✕</button>
+      <button class="btn small primary" id="rwSave" title="Save IQ or audio of the selection">💾 Save…</button>
+      <span class="grow"></span>
+      <button class="btn small" id="zoomOut" title="Show more time (Ctrl + wheel)">−</button>
+      <span id="rwWin" class="muted num">—</span>
+      <button class="btn small" id="zoomIn" title="Show less time">+</button>
+    </div>
+    <div class="savebox hidden" id="saveBox">
+      <div class="sbhead"><b>Save</b> <span id="sbRange" class="muted"></span><button class="btn small" id="sbClose">×</button></div>
+      <label class="sbopt"><input type="radio" name="skind" value="raw" checked> <span><b>Raw wideband IQ</b> — cu8 (rtl_sdr format) + <code>.json</code> sidecar, one .zip</span><i id="szRaw"></i></label>
+      <label class="sbopt"><input type="radio" name="skind" value="channel"> <span><b>Channel IQ</b> — <span id="sbFreq"></span>, frequency-shifted, filtered, decimated;
+        <select id="sbFmt"><option value="cf32">complex float32 + .json (.zip)</option><option value="cs16">int16 (cs16) + .json (.zip)</option><option value="wav">2-channel WAV (I/Q)</option></select></span><i id="szCh"></i></label>
+      <label class="sbopt"><input type="radio" name="skind" value="audio"> <span><b>Demodulated audio</b> — WAV, 48 kHz</span><i id="szAu"></i></label>
+      <div id="sbMsg" class="sbmsg"></div>
+      <button class="btn primary" id="sbGo">Download</button>
+    </div>
+  </section>
+  </div>
+
   <aside class="side">
     <section class="card">
       <h3>Hardware <span id="devTag" class="tag"></span></h3>
       <div class="hwgrid">
         <label>Center (MHz)<input id="hwCenter" type="text" inputmode="decimal"></label>
         <label>Captured bandwidth
-          <select id="hwRate"><option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option><option value="2400000">2.4 MS/s</option></select>
+          <select id="hwRate"><option value="1024000">1.024 MS/s</option><option value="1920000">1.92 MS/s</option><option value="2400000">2.4 MS/s</option><option value="4000000">4 MHz · 2 receivers</option><option value="6000000">6 MHz · 3 receivers</option><option value="8000000">8 MHz · 4 receivers</option></select>
         </label>
         <label>Gain
           <span class="gainrow"><input type="checkbox" id="gainAuto" checked title="Automatic"> <span class="muted">auto</span>
           <input type="range" id="gain" min="0" max="49.6" step="0.1" value="30" disabled><b id="gainV" class="num">—</b></span>
         </label>
         <label>Correction (ppm)<input id="hwPpm" type="number" step="1" value="0"></label>
+        <label>Rewind buffer
+          <select id="rwMin"><option value="0">off</option><option value="1">1 min</option><option value="2">2 min</option><option value="5">5 min</option>
+            <option value="10">10 min</option><option value="15">15 min</option></select>
+        </label>
+        <label>Buffer<span id="rwInfo" class="muted num">—</span></label>
       </div>
       <button class="btn small" id="hwApply">Apply</button>
       <div class="muted" id="hwInfo"></div>
@@ -120,14 +166,18 @@
       <h3>Help</h3>
       <ul>
         <li><b>Click</b> or drag on the spectrum: tune</li>
-        <li><b>Wheel</b>: fine adjustment (Shift ×10)</li>
+        <li><b>Wheel</b> on the spectrum: fine adjustment (Shift ×10)</li>
         <li><b>Double click</b>: re-center the spectrum</li>
         <li><b>← →</b> keys: step up/down</li>
+        <li><b>Wheel on the waterfall</b> or drag it up/down: go back in time</li>
+        <li><b>Click</b> the past waterfall: tune and move the playhead there; <b>Space</b> plays / pauses</li>
+        <li><b>USB / LSB</b>: tune the dial (carrier) frequency, 1 Hz digits</li>
       </ul>
     </section>
   </aside>
 </div>
 
 <script src="static/fm.js"></script>
+<script src="static/rewind.js"></script>
 </body>
 </html>

@@ -45,6 +45,7 @@ from .analyzer import analyze, clusters, histogram
 from .decoders import decode_burst, try_all
 from .dsp import Burst, BurstDetector, ChannelFilter
 from .pulses import PulseTrain
+from . import rtl433
 
 import struct
 
@@ -135,6 +136,44 @@ class IsmApp(SdrApp):
         self._unk_t = time.monotonic()
         self._burst_times: collections.deque = collections.deque(maxlen=400)
         self.counts = {"bursts": 0, "decoded": 0, "unknown": 0}
+        self._r433: rtl433.Runner | None = None          # one runner per app: devices keep their own state in it
+
+    # ------------------------------------------------------------ rtl_433 protocol library
+    def _rtl433_decode(self, b: Burst, cu8: bytes, devices=None) -> list[dict]:
+        """Run the ported rtl_433 decoders on the IQ of one burst; returns results shaped like ``decode_burst``'s."""
+        if not cu8:
+            return []
+        if devices is None:
+            if self._r433 is None:
+                self._r433 = rtl433.Runner(report_meta=True)
+            runner = self._r433
+        else:
+            runner = rtl433.Runner(devices, report_meta=True)
+        from .rtl433 import baseband
+        from .rtl433.constants import FSK_DEMOD_MIN_VAL
+        from .rtl433.pulse_detect import Demodulator
+        from .rtl433.runner import FSK_MODES, iq_to_cu8
+        iq = iq_to_cu8(cu8)
+        # A cropped burst has no idle time around it: pad it with its own leading / trailing noise so the pulse detector
+        # can settle its level estimate before the first pulse and flush the last packet.
+        pad = max(64, int(b.fs * 0.012))
+        head, tail = iq[: min(len(iq), 256)], iq[-min(len(iq), 256):]
+        iq = np.concatenate([np.resize(head, (pad, 2)), iq, np.resize(tail, (pad, 2))])
+        need_fm = any(d.modulation >= FSK_DEMOD_MIN_VAL for d in runner.devices)
+        env = baseband.envelope_amp_cu8(iq)
+        am = baseband.lowpass_am(env)
+        fm = baseband.demod_fm_cu8(iq, int(b.fs), 0.1) if need_fm else None
+        demod = Demodulator(FSK_MODES["auto"] if need_fm else (), use_mag_est=False, fast=False)
+        demod.run(am, fm, int(b.fs), float(b.freq_hz or 433.92e6), runner)
+        out = []
+        for ev in runner.take_events():
+            mod = ev.get("mod")
+            skip = {"model", "id", "channel", "mic", "mod", "freq", "freq1", "freq2", "rssi", "snr", "noise", "time"}
+            out.append({"model": str(ev.get("model", "?")), "id": ev.get("id", ""), "channel": ev.get("channel"),
+                        "fields": {k: v for k, v in ev.items() if k not in skip}, "mic": ev.get("mic", ""),
+                        "repeats": 1, "decoder": str(ev.get("model", "?")), "mod": "fsk" if mod == "FSK" else "ook",
+                        "raw": ""})
+        return out
 
     # ------------------------------------------------------------ lifecycle
     async def activate(self, center_hz=None, sample_rate=None, gain=..., ppm=None, **_ignored) -> None:
@@ -155,7 +194,7 @@ class IsmApp(SdrApp):
                 self.hw["gain"] = gain
             if ppm is not None:
                 self.hw["ppm"] = int(ppm)
-            await self.manager.acquire(self)
+            await self.manager.acquire(self, freq_hz=self.hw["center_hz"])
             dev = self.manager.new_device()
             hw = self.hw
             try:
@@ -195,6 +234,9 @@ class IsmApp(SdrApp):
         if self.clients and not self.error:
             self.error = "The dongle is being used by another application"
         self._broadcast_state()
+
+    def share_need(self, slot):
+        return self.hw["center_hz"], self.hw["sample_rate"], None
 
     def status(self) -> dict:
         return {"running": self._running, "clients": len(self.clients), "error": self.error,
@@ -281,14 +323,22 @@ class IsmApp(SdrApp):
         while len(self.bursts) > MAX_BURSTS:
             self.bursts.popitem(last=False)
         msgs: list[str] = []
-        res = None
+        results: list[dict] = []
         try:
-            res = decode_burst(b)
+            results = self._rtl433_decode(b, cu8)
         except Exception:
-            log.debug("decode failed", exc_info=True)
-        if res is not None:
+            log.debug("rtl433 decode failed", exc_info=True)
+        if not results:                                  # legacy decoders as a fallback
+            try:
+                res = decode_burst(b)
+                if res is not None:
+                    results = [res]
+            except Exception:
+                log.debug("decode failed", exc_info=True)
+        if results:
             self.counts["decoded"] += 1
-            msgs += self._handle_event(b, res, rec)
+            for res in results:
+                msgs += self._handle_event(b, res, rec)
         else:
             self.counts["unknown"] += 1
             g = analyze(b.train)
@@ -485,8 +535,16 @@ class IsmApp(SdrApp):
                "duration_ms": round((tr.duration_us if tr else 0) / 1000.0, 2)}
         out = [det]
         if do_try:
-            out.append({"type": "try", "id": b.id, "decoded": try_all(b),
-                        "guess": g})
+            decoded = try_all(b)
+            cu8 = self.cu8.get(b.id)
+            if cu8:                                      # every rtl_433 protocol, including the disabled-by-default ones
+                try:
+                    for r in self._rtl433_decode(b, cu8, devices=rtl433.get_devices(disabled=1)):
+                        r["train"] = r["mod"]
+                        decoded.append(r)
+                except Exception:
+                    log.debug("rtl433 try failed", exc_info=True)
+            out.append({"type": "try", "id": b.id, "decoded": decoded, "guess": g})
         return out
 
     def _ook_text(self, b: Burst) -> str:
@@ -508,6 +566,7 @@ class IsmApp(SdrApp):
         app.router.add_get("/api/devices.json", self._api_devices)
         app.router.add_get("/api/events.json", self._api_events)
         app.router.add_get("/api/bursts/{name}", self._api_burst)
+        app.router.add_post("/api/bursts/{bid}/send-to-tx", self._api_send_tx)
         if STATIC_DIR.is_dir():
             app.router.add_static("/static/", STATIC_DIR, follow_symlinks=False)
         return app
@@ -542,6 +601,31 @@ class IsmApp(SdrApp):
                         e["decoder"], e["raw"]])
         return web.Response(text=out.getvalue(), content_type="text/csv",
                             headers={"Content-Disposition": 'attachment; filename="ism-events.csv"'})
+
+    def attach_tx(self, tx_app) -> None:
+        """Called once by ``cli.make_apps``: lets 'Send to Transmit library' store a burst's IQ in the Transmit app's library."""
+        self.tx_app = tx_app
+
+    async def _api_send_tx(self, request: web.Request):
+        tx = getattr(self, "tx_app", None)
+        if tx is None:
+            return web.json_response({"error": "the Transmit app is not available"}, status=503)
+        try:
+            bid = int(request.match_info["bid"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        with self._dsp_lock:
+            rec, cu8 = self.bursts.get(bid), self.cu8.get(bid)
+            if rec is None or not cu8:
+                return web.json_response({"error": "the IQ of this burst is no longer kept"}, status=404)
+            b = rec["burst"]
+            fs, freq = int(b.fs), float(b.freq_hz or 0)
+        try:
+            meta = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: tx.add_capture_bytes(cu8, "cu8", freq, fs, f"433 sensors burst {bid}", "", "433 MHz sensors app"))
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"id": meta["id"], "name": meta["name"]})
 
     async def _api_burst(self, request: web.Request):
         name = request.match_info["name"]

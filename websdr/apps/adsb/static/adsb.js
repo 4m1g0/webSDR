@@ -6,9 +6,8 @@
                  firstFit: false, emergencies: new Map(), opts: Object.assign({tiles: true, trails: 60}, JSON.parse(localStorage.getItem(LS_OPTS) || '{}'))};
 
   // ---------------------------------------------------------------- map
-  const map = new WsdrMap($('map'), {center: [40.4, -3.7], zoom: 7, tiles: state.opts.tiles, home: null, rings: [50, 100, 150, 200, 300]});
-  $('tilesOn').checked = state.opts.tiles;
-  $('tilesOn').onchange = e => { state.opts.tiles = e.target.checked; map.setTiles(e.target.checked); saveOpts(); };
+  const map = new WsdrMap($('map'), {center: [40.4, -3.7], zoom: 7, tiles: WsdrMap.tilesPref(), home: null, rings: [50, 100, 150, 200, 300]});
+  WsdrMap.bindTiles(map, $('tilesOn'));
   map.on('select', id => select(id));
   map.on('click', () => select(null));
   function saveOpts() { localStorage.setItem(LS_OPTS, JSON.stringify(state.opts)); }
@@ -118,6 +117,7 @@
     navigator.geolocation.getCurrentPosition(p => setHome(p.coords.latitude, p.coords.longitude),
       e => showErr('Could not get the location: ' + e.message), {timeout: 10000});
   };
+  WsdrMap.bindPick(map, $('homePick'), at => setHome(at.lat, at.lon));
   for (const id of ['homeLat', 'homeLon']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('homeSet').click(); });
   const saved = JSON.parse(localStorage.getItem(LS_HOME) || 'null');
   if (saved) { state.opts.home = saved; applyHome(saved, false); }
