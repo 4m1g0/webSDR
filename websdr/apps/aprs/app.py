@@ -38,6 +38,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import DeviceError, TuningRefused
 from ..base import SdrApp
 from ..fm.dsp import AUDIO_RATE
@@ -128,8 +129,8 @@ class AprsApp(SdrApp):
             if center_hz:
                 self.hw["center_hz"] = float(center_hz)
             if sample_rate:
-                if int(sample_rate) not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if int(sample_rate) not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 self.hw["sample_rate"] = int(sample_rate)
             if gain is not ...:
                 self.hw["gain"] = gain
@@ -358,7 +359,7 @@ class AprsApp(SdrApp):
         st["packets_per_min"] = len(self._times)
         home = self.db.home
         return {"type": "state",
-                "hardware": {"center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
+                "hardware": {"rates": rates.under(SAMPLE_RATES), "center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
                              "ppm": hw["ppm"], "kind": getattr(dev, "kind", None) or "none",
                              "name": getattr(dev, "name", None) or ""},
                 "channel": {"freq_hz": ch["freq_hz"], "bw": ch["bw"], "afc": ch["afc"], "out_of_span": self._out_of_span},
@@ -380,8 +381,8 @@ class AprsApp(SdrApp):
             dev, hw = self.device, self.hw
             if msg.get("sample_rate") is not None:
                 rate = int(msg["sample_rate"])
-                if rate not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if rate not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 if rate != hw["sample_rate"]:
                     if dev is not None:
                         dev.set_sample_rate(rate)

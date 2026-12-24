@@ -17,6 +17,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import fft as sfft
 
+from . import rates
 from .device import DeviceError, SdrDevice, TuningRefused
 
 EDGE = 0.45                              # usable part of a captured band on each side of the centre (the rest is filter roll-off)
@@ -139,6 +140,8 @@ def plan(kind: str, needs: list[tuple[float, float, float]], current: tuple[floa
     """(centre, rate) for the views ``[(centre, rate, needed width)]`` or None if no setting covers all of them."""
     lo, hi = min(c - w / 2 for c, _, w in needs), max(c + w / 2 for c, _, w in needs)
 
+    allowed = rates.under(RATES.get(kind, (2_400_000,)))
+
     def covers(c, r):
         return c - EDGE * r <= lo + 1 and hi - 1 <= c + EDGE * r
     if len(needs) == 1:
@@ -146,9 +149,9 @@ def plan(kind: str, needs: list[tuple[float, float, float]], current: tuple[floa
     if current and covers(*current):
         return current
     for c, r, _ in needs:                                            # the exact setting of one of them, if it is enough
-        if covers(c, r) and r <= max(RATES.get(kind, (2_400_000,))):
+        if covers(c, r) and r <= max(allowed):
             return float(c), int(r)
-    for r in RATES.get(kind, (2_400_000,)):
+    for r in allowed:
         if hi - lo <= 2 * EDGE * r:
             return (lo + hi) / 2, r
     return None

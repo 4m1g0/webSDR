@@ -43,6 +43,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import DeviceError, TuningRefused
 from ..base import SdrApp
 from ..fm.dsp import NBINS, SpectrumAnalyzer
@@ -181,8 +182,8 @@ class LoraApp(SdrApp):
             if center_hz:
                 self.hw["center_hz"] = float(center_hz)
             if sample_rate:
-                if int(sample_rate) not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if int(sample_rate) not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 self.hw["sample_rate"] = int(sample_rate)
             if gain is not ...:
                 self.hw["gain"] = gain
@@ -735,7 +736,7 @@ class LoraApp(SdrApp):
         st = self._stats or {}
         scores = {str(int(k)): round(float(v), 3) for k, v in (st.get("sf_scores") or {}).items()}
         return {"type": "state",
-                "hardware": {"center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
+                "hardware": {"rates": rates.under(SAMPLE_RATES), "center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
                              "ppm": hw["ppm"], "kind": getattr(dev, "kind", None) or "none",
                              "name": getattr(dev, "name", None) or ""},
                 "channel": {"freq_hz": ch["freq_hz"], "bw": ch["bw"], "sf": ch["sf"], "sync_word": ch["sync_word"],
@@ -767,8 +768,8 @@ class LoraApp(SdrApp):
             dev, hw = self.device, self.hw
             if msg.get("sample_rate") is not None:
                 rate = int(msg["sample_rate"])
-                if rate not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if rate not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 if rate != hw["sample_rate"]:
                     if dev is not None:
                         dev.set_sample_rate(rate)
@@ -819,7 +820,7 @@ class LoraApp(SdrApp):
         direction = msg.get("direction") or (old or {}).get("direction") or "up"
         if direction not in gateway.DIRECTIONS:
             raise ValueError(f"direction must be one of {', '.join(gateway.DIRECTIONS)}")
-        center, rate = gateway.tuning(freqs, 125000, SAMPLE_RATES)
+        center, rate = gateway.tuning(freqs, 125000, rates.under(SAMPLE_RATES))
         self.multi = {"plan": plan, "channels": [float(f) for f in freqs], "direction": direction, "follow": bool(msg.get("follow", True))}
         self.ch["bw"] = 125000
         if self.ch["freq_hz"] not in self.multi["channels"]:

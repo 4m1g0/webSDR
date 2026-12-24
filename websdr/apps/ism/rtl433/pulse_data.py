@@ -36,6 +36,7 @@ class PulseData:
     rssi_db: float = 0.0
     snr_db: float = 0.0
     noise_db: float = 0.0
+    train = None                                #: the widths as C arrays, only while a Runner goes through its decoders
 
     @property
     def num_pulses(self) -> int:

@@ -10,9 +10,15 @@ decoded messages. Events are appended to ``device.events``.
 from __future__ import annotations
 
 import struct
+from ctypes import byref, c_float, c_int32, c_int64
+from functools import lru_cache
+
+import numpy as np
+
+from websdr import native
 
 from .bitbuffer import BitBuffer
-from .constants import (FSK_PULSE_MANCHESTER_ZEROBIT, FSK_PULSE_PCM, FSK_PULSE_PWM, OOK_PULSE_DMC,
+from .constants import (BITBUF_ROWS, FSK_PULSE_MANCHESTER_ZEROBIT, FSK_PULSE_PCM, FSK_PULSE_PWM, OOK_PULSE_DMC,
                         OOK_PULSE_MANCHESTER_ZEROBIT, OOK_PULSE_NRZS, OOK_PULSE_PCM, OOK_PULSE_PIWM_DC,
                         OOK_PULSE_PIWM_RAW, OOK_PULSE_PPM, OOK_PULSE_PWM, OOK_PULSE_PWM_OSV1, OOK_PULSE_RZI)
 
@@ -23,6 +29,7 @@ __all__ = ["pulse_slicer_pcm", "pulse_slicer_ppm", "pulse_slicer_pwm", "pulse_sl
 
 _INT_MAX = 2147483647
 _F = struct.Struct("f")
+_SYNCS, _HEAD = 2 + BITBUF_ROWS, 2 + 2 * BITBUF_ROWS           # ``struct bits`` in ism.c: where syncs starts, and its size, in ints
 
 
 def _f32(x: float) -> float:
@@ -34,18 +41,41 @@ def _timing(device, pulses):
 
     Returns ``(s_short, s_long, s_reset, s_gap, s_sync, s_tolerance)`` or ``None`` if a non-zero timing rounds to
     zero at this sample rate ("sample rate too low for protocol")."""
-    spu = _f32(pulses.sample_rate / 1.0e6)
-    s_short = int(_f32(_f32(device.short_width) * spu))
-    s_long = int(_f32(_f32(device.long_width) * spu))
-    s_reset = int(_f32(_f32(device.reset_limit) * spu))
-    s_gap = int(_f32(_f32(device.gap_limit) * spu))
-    s_sync = int(_f32(_f32(device.sync_width) * spu))
-    s_tol = int(_f32(_f32(device.tolerance) * spu))
-    if ((device.short_width > 0 and s_short <= 0) or (device.long_width > 0 and s_long <= 0)
-            or (device.reset_limit > 0 and s_reset <= 0) or (device.gap_limit > 0 and s_gap <= 0)
-            or (device.sync_width > 0 and s_sync <= 0) or (device.tolerance > 0 and s_tol <= 0)):
-        return None
-    return s_short, s_long, s_reset, s_gap, s_sync, s_tol
+    return _samples(pulses.sample_rate, device.short_width, device.long_width, device.reset_limit, device.gap_limit, device.sync_width,
+                    device.tolerance)
+
+
+@lru_cache(4096)
+def _samples(sample_rate, *widths):
+    spu = _f32(sample_rate / 1.0e6)
+    out = tuple(int(_f32(_f32(w) * spu)) for w in widths)
+    return None if any(w > 0 and n <= 0 for w, n in zip(widths, out)) else out
+
+
+class Train:
+    """The pulses and gaps of a pulse train as C arrays, for the slicers of websdr/native/ism.c."""
+
+    def __init__(self, pulses) -> None:
+        self.num = len(pulses.pulse)
+        self._a = np.array([pulses.pulse, pulses.gap], dtype=np.int32)
+        self.pulse = self._a.ctypes.data
+        self.gap = self.pulse + 4 * self.num
+
+
+def _messages(cut, device) -> int:
+    """Run a C slicer: the decoder gets every message as it is completed.  ``cut(position, bits, bytes)``."""
+    bits, head, pos, events, last = BitBuffer(), (c_int32 * _HEAD)(), (c_int64 * 1)(), 0, 0
+    at, where, account = byref(pos), byref(head), device.account
+    while cut(at, where, bits.address):
+        n = bits.num_rows = head[0]
+        bits.free_row = head[1]
+        k = max(n, last)                        # the other rows are empty, in this message and in the last one
+        bits.bits_per_row[:k], bits.syncs_before_row[:k] = head[2:2 + k], head[_SYNCS:_SYNCS + k]
+        last = k
+        events += account(bits)
+        if bits.num_rows > last:                               # a decoder may add rows
+            last = bits.num_rows
+    return events
 
 
 def _account(device, bits: BitBuffer) -> int:
@@ -76,6 +106,13 @@ def pulse_slicer_pcm(pulses, device) -> int:
     max_zeros = gap_limit // s_long
     if s_tolerance <= 0:
         s_tolerance = s_long // 4  # default tolerance is +-25% of a bit period
+
+    lib = native.get("ism")
+    if lib and num:
+        c = pulses.train or Train(pulses)
+        w, f = (c_int64 * 5)(s_short, s_long, s_reset, s_gap, s_tolerance), (c_float * 2)(f_short, f_long)
+        lib.ism_pcm_tune(c.pulse, c.gap, num, w, f)
+        return _messages(lambda pos, *b: lib.ism_pcm(c.pulse, c.gap, num, pos, w, f, *b), device)
 
     # if there is a run of bit-wide toggles (preamble) tune the bit period
     min_count = 12 if s_short == s_long else 4
@@ -207,6 +244,12 @@ def pulse_slicer_ppm(pulses, device) -> int:
         one_l = zero_u - 1
         one_u = s_gap if s_gap else s_reset
 
+    lib = native.get("ism")
+    if lib and num:
+        c = pulses.train or Train(pulses)
+        w = (c_int64 * 7)(zero_l, zero_u, one_l, one_u, sync_l, sync_u, s_reset)
+        return _messages(lambda pos, *b: lib.ism_ppm(c.gap, num, pos, w, *b), device)
+
     for n in range(num):
         g = gap[n]
         if zero_l < g < zero_u:
@@ -275,6 +318,12 @@ def pulse_slicer_pwm(pulses, device) -> int:
         sync_l = zero_u - 1
         sync_u = _INT_MAX
 
+    lib = native.get("ism")
+    if lib and num:
+        c = pulses.train or Train(pulses)
+        w = (c_int64 * 8)(one_l, one_u, zero_l, zero_u, sync_l, sync_u, s_reset, s_gap)
+        return _messages(lambda pos, *b: lib.ism_pwm(c.pulse, c.gap, num, pos, w, *b), device)
+
     for n in range(num):
         p = pulse[n]
         if one_l < p < one_u:
@@ -306,6 +355,11 @@ def pulse_slicer_manchester_zerobit(pulses, device) -> int:
     num = len(pulse)
     events = 0
     time_since_last = 0
+    lib = native.get("ism")
+    if lib and num:
+        c = pulses.train or Train(pulses)
+        w = (c_int64 * 3)(s_short, s_reset, s_tolerance)
+        return _messages(lambda pos, *b: lib.ism_manchester(c.pulse, c.gap, num, pos, w, *b), device)
     bits = BitBuffer()
 
     # first rising edge is always counted as a zero

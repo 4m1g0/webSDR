@@ -112,6 +112,21 @@ and, for `auto`, the double QPSK/OQPSK front end until the sync is found), 4.8 s
 below 2 on a slow laptop are possible: `status()["realtime_factor"]` reports it live. Memory grows with the image (3 channels x 1568 px
 x rows).
 
+### Optional C version (`websdr/native/`)
+
+The table above is the numpy code. The heaviest loops (filters, mixer, carrier and timing loops, Viterbi, Huffman) also exist in C
+(`websdr/native/lrpt.c` and `dsp.c`). They are compiled in the background the first time they are needed, with the C compiler of the computer (`gcc`,
+`clang` or `zig`), into `~/.cache/websdr/native`. Until they are ready, or without a compiler, the numpy code runs; nothing is installed.
+`WEBSDR_NATIVE=0` turns them off.
+
+| Same workstation, one core | numpy | C |
+|---|---|---|
+| Satellite app decoder, 1.92 MS/s, demo pass | 52 % of a core | 10 % |
+| Real Meteor-M2 soft symbols (item 1 above, no RF front end) | 13.5 s | 3.1 s |
+
+Both versions give the same images, byte for byte, in the second case and in `tests/test_native_lrpt.py`; in the first, the same 70 frames. Viterbi and Huffman are exact; the
+front end can differ in the last bits of the soft symbols. Not measured on a Raspberry Pi yet.
+
 ## Limits / not done
 
 * No live RF validation (see above); no IQ of M2-3/M2-4 was available. If a real pass does not lock, try `modulation='qpsk'|'oqpsk'`,

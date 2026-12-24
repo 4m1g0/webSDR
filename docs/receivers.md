@@ -40,6 +40,7 @@ an RTL-SDR gives about 2.1 MHz (2.4 MS/s without the edges), a HackRF about 7 MH
 * The analyzer, the scanner, Transmit and FM with joined receivers need the whole radio.
 * TETRA on an RTL-SDR goes through `rtl_tcp` like the others when sharing is on (before, its own `rtl_sdr` process).
 * `--no-share` goes back to one application per receiver.
+* `--max-rate 1.024M` limits the sample rate of the apps, also when they share a receiver, for small computers (`docs/small-computers.md`).
 
 ## A wider band with several receivers
 In FM, *Sample rate* offers 4, 6 and 8 MHz: 2, 3 or 4 receivers tuned 2 MHz apart and shown as one band (a HackRF does it alone).

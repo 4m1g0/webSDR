@@ -37,6 +37,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import DeviceError
 from ..base import SdrApp
 from . import decoders as decoder_mod
@@ -586,7 +587,7 @@ class SatApp(SdrApp):
     async def _start_locked(self, cat, catnr, sat, freq, decoder, pass_info, auto, mode) -> None:
         loop = asyncio.get_running_loop()
         cls = decoder_mod.REGISTRY[decoder]
-        fs = cls.preferred_rate
+        fs = rates.pick(cls.preferred_rate, (1_024_000, cls.preferred_rate))
         now = self.clock.now()
         first = freq
         if sat is not None and self.observer is not None:

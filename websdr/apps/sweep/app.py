@@ -45,6 +45,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import DeviceError
 from ..base import SdrApp
 from .classify import is_ambiguous, suggest
@@ -108,7 +109,7 @@ class SweepApp(SdrApp):
     def __init__(self, manager, **opts) -> None:
         super().__init__(manager, **opts)
         self.rng = {"start_hz": 430e6, "stop_hz": 450e6, "bin_hz": 5000.0}
-        self.sw = {"sample_rate": 2400000, "gain": 30.0, "ppm": 0, "dwell_ms": 5.0, "settle_ms": 10.0,
+        self.sw = {"sample_rate": rates.pick(2400000, SAMPLE_RATES), "gain": 30.0, "ppm": 0, "dwell_ms": 5.0, "settle_ms": 10.0,
                    "order": "linear", "dc_cover": False}
         self.opt = {"use_all": True, "max_devices": int(opts.get("max_devices", 0)), "mode": "auto",
                     "live_hz": float(opts.get("live_hz", 20.0))}
@@ -123,7 +124,7 @@ class SweepApp(SdrApp):
         self._follow_t = 0.0
         self._last_listen_msg = 0.0
         self.error: str | None = None
-        self.plan = SweepPlan(430e6, 450e6, 5000.0, 2400000)
+        self.plan = SweepPlan(430e6, 450e6, 5000.0, self.sw["sample_rate"])
         self._ver = 0
         self._cfg = (0, self.plan, dict(self.sw), dict(self.opt))
         self._paused = False
@@ -470,8 +471,8 @@ class SweepApp(SdrApp):
         sw = dict(self.sw)
         if msg.get("sample_rate") is not None:
             rate = int(msg["sample_rate"])
-            if rate not in SAMPLE_RATES:
-                raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+            if rate not in rates.under(SAMPLE_RATES):
+                raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
             sw["sample_rate"] = rate
         if "gain" in msg:
             sw["gain"] = None if msg["gain"] is None else float(msg["gain"])
@@ -886,7 +887,7 @@ class SweepApp(SdrApp):
         return {"type": "state",
                 "range": {"start_hz": p.start_hz, "stop_hz": p.stop_hz, "bin_hz": p.bin_hz,
                           "requested_bin_hz": r["bin_hz"]},
-                "hardware": {"center_hz": self._center_now, "sample_rate": sw["sample_rate"], "gain": sw["gain"],
+                "hardware": {"rates": rates.under(SAMPLE_RATES), "center_hz": self._center_now, "sample_rate": sw["sample_rate"], "gain": sw["gain"],
                              "ppm": sw["ppm"], "kind": getattr(dev, "kind", None) or "none",
                              "name": getattr(dev, "name", None) or "", "fft_size": p.fft_size,
                              "usable_bins": p.usable_bins},

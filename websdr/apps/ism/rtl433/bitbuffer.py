@@ -17,12 +17,17 @@ The geometry is the default one of rtl_433: 50 physical rows of 128 bytes.
 """
 from __future__ import annotations
 
+import ctypes
+
+from websdr import native
+
 from .constants import BITBUF_COLS, BITBUF_ROWS, BITBUF_MAX_ROW_BITS, UINT16_MAX
 
 __all__ = ["BitBuffer", "bitrow_get_bit", "bitrow_get_byte", "bitrow_hex", "bitrow_code"]
 
 _ZERO = bytes(BITBUF_ROWS * BITBUF_COLS)
 _ROW_BYTES = BITBUF_COLS
+_NO_BITS = [0] * BITBUF_ROWS
 
 
 def bitrow_get_bit(bitrow, bit_idx: int) -> int:
@@ -76,7 +81,7 @@ class _Rows:
 class BitBuffer:
     """A two-dimensional bit buffer (``bitbuffer_t``). All methods mirror the ``bitbuffer_*`` C functions."""
 
-    __slots__ = ("num_rows", "free_row", "bits_per_row", "syncs_before_row", "_flat", "bb")
+    __slots__ = ("num_rows", "free_row", "bits_per_row", "syncs_before_row", "_flat", "bb", "address")
 
     def __init__(self) -> None:
         self.num_rows = 0
@@ -85,6 +90,7 @@ class BitBuffer:
         self.syncs_before_row = [0] * BITBUF_ROWS
         self._flat = bytearray(_ZERO)
         self.bb = _Rows(self._flat)
+        self.address = ctypes.addressof(ctypes.c_char.from_buffer(self._flat))   # it never moves: ``bb`` holds a view of it
 
     # ------------------------------------------------------------------------------------------------ construction
     @classmethod
@@ -118,9 +124,8 @@ class BitBuffer:
         """Clear the content (``bitbuffer_clear``)."""
         self.num_rows = 0
         self.free_row = 0
-        for i in range(BITBUF_ROWS):
-            self.bits_per_row[i] = 0
-            self.syncs_before_row[i] = 0
+        self.bits_per_row[:] = _NO_BITS
+        self.syncs_before_row[:] = _NO_BITS
         self._flat[:] = _ZERO
 
     def copy(self) -> "BitBuffer":
@@ -285,6 +290,10 @@ class BitBuffer:
         """Search a row from bit ``start`` for ``pattern`` (bytes, MSB first, e.g. ``b"\\xac"`` for 011011 ...).
         Returns the bit position of the first match or the row length if not found (``bitbuffer_search``)."""
         n = self.bits_per_row[row]
+        lib = native.get("ism")
+        if lib and start >= 0:
+            i = row * _ROW_BYTES
+            return lib.ism_search(self.address + i, len(self._flat) - i, n, start, bytes(pattern), pattern_bits_len)
         ipos = start
         ppos = 0
         while ipos < n and ppos < pattern_bits_len:

@@ -11,6 +11,7 @@ import numpy as np
 
 DEFAULT_RATE = 1_800_000
 DEFAULT_OFFSET = 250_000  # tune this far below the channel so the RTL DC spike does not hit the signal
+LOWER_RATES = {288_000: 75_000, 1_008_000: DEFAULT_OFFSET}      # other rates (multiples of 72 kHz) that a small computer may use, and their offset
 BLOCK = 262_144           # complex samples per block (multiple of 25 and 72000/1800000 ratios)
 
 
@@ -39,7 +40,7 @@ class RtlSdrSource:
         self._p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def blocks(self) -> Iterator[np.ndarray]:
-        nbytes = BLOCK * 2
+        nbytes = min(BLOCK, int(BLOCK * self.rate / DEFAULT_RATE)) * 2
         while True:
             raw = self._p.stdout.read(nbytes)
             if not raw:
@@ -74,11 +75,12 @@ class DeviceSource:
                  offset_hz: float = DEFAULT_OFFSET):
         self.rate, self.offset_hz, self._dev = int(rate), float(offset_hz), device
         self.center = freq_hz - offset_hz
+        self._block = min(BLOCK, int(BLOCK * self.rate / DEFAULT_RATE))     # not more seconds than at the usual rate
         device.open(self.center, self.rate, gain, ppm)
 
     def blocks(self) -> Iterator[np.ndarray]:
         while True:
-            yield self._dev.read(BLOCK)
+            yield self._dev.read(self._block)
 
     def close(self):
         self._dev.close()

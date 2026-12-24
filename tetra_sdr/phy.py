@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import signal
 
+from websdr import native
+
 SYMBOL_RATE = 18_000
 SPS = 4                           # samples per symbol after decimation
 FS_WORK = SYMBOL_RATE * SPS       # 72 kHz
@@ -43,6 +45,8 @@ def angles_to_bits(angles: np.ndarray) -> np.ndarray:
 
 _TEMPLATES = {name: np.exp(1j * dibits_to_angles(_bits(seq))) for name, seq in
               (("STS", STS), ("NTS1", NTS1), ("NTS2", NTS2))}
+_JOINED = np.concatenate(list(_TEMPLATES.values()))        # for the C version
+_LENGTHS = np.array([len(t) for t in _TEMPLATES.values()], dtype=np.int64)
 
 
 def rrc_taps(beta: float = 0.35, span: int = 8, sps: int = SPS) -> np.ndarray:
@@ -90,14 +94,22 @@ class Frontend:
     def process(self, iq: np.ndarray) -> np.ndarray:
         n = len(iq) - len(iq) % self.down
         x = iq[:n].astype(np.complex64)
-        if self.offset_hz:
+        lib = native.get("tetra")
+        if self.offset_hz and lib:
+            lib.tetra_mix(x.ctypes.data, n, -2 * np.pi * self._phase, -2 * np.pi * self.offset_hz / self.fs, x.ctypes.data)
+        elif self.offset_hz:
             k = np.arange(n)
             x = x * np.exp(-2j * np.pi * (self._phase + self.offset_hz * k / self.fs)).astype(np.complex64)
+        if self.offset_hz:
             self._phase = (self._phase + self.offset_hz * n / self.fs) % 1.0
         ext = np.concatenate([self._tail, x])
-        y = signal.upfirdn(self.taps, ext, up=1, down=self.down)
-        first = self._tail_len // self.down
-        y = y[first:first + n // self.down]
+        if lib:
+            y, taps = np.empty(n // self.down, dtype=np.complex64), self.taps.astype(np.float32)
+            lib.tetra_decimate(ext[self._tail_len - len(taps) + 1:].ctypes.data, len(y), self.down, taps.ctypes.data, len(taps), y.ctypes.data)
+        else:
+            y = signal.upfirdn(self.taps, ext, up=1, down=self.down)
+            first = self._tail_len // self.down
+            y = y[first:first + n // self.down]
         self._tail = ext[-self._tail_len:]
         out, self._zi = signal.lfilter(self._rrc, 1.0, y, zi=self._zi)
         return out.astype(np.complex64)
@@ -128,14 +140,19 @@ class BurstFinder:
         self.buf_start += keep_from
         return bursts
 
-    def _search(self, usable: int) -> list[Burst]:
-        buf = self.buf
+    def _candidates(self, buf: np.ndarray) -> list[tuple]:
+        """(metric, name, sampling phase, symbol, correlation) wherever a training sequence is recognised."""
         cands = []
-        diffs = {}
+        if lib := native.get("tetra"):
+            names, found = list(_TEMPLATES), np.empty((4096, 6))
+            buf, thr = np.ascontiguousarray(buf, dtype=np.complex64), np.array([self.thr[name] for name in names])
+            n = lib.tetra_search(buf.ctypes.data, len(buf), SPS, _JOINED.ctypes.data, _LENGTHS.ctypes.data, thr.ctypes.data, len(names),
+                                 found.ctypes.data, len(found))
+            if n >= 0:
+                return [(m, names[int(q)], int(p), int(k), complex(re, im)) for m, q, p, k, re, im in found[:n].tolist()]
         for p in range(SPS):
             s = buf[p::SPS]
             d = np.angle(s[1:] * np.conj(s[:-1]))
-            diffs[p] = d
             e = np.exp(1j * d)
             for name, tpl in _TEMPLATES.items():
                 c = signal.correlate(e, tpl, mode="valid", method="fft")
@@ -143,7 +160,12 @@ class BurstFinder:
                 idx = np.nonzero(m > self.thr[name])[0]
                 for k in idx:
                     cands.append((float(m[k]), name, p, int(k), complex(c[k])))
-        cands.sort(reverse=True)
+        return cands
+
+    def _search(self, usable: int) -> list[Burst]:
+        buf = self.buf
+        cands = self._candidates(buf)
+        cands.sort(key=lambda c: c[:4], reverse=True)
         taken: list[int] = []
         bursts: list[Burst] = []
         for metric, name, p, k, corr in cands:
@@ -158,7 +180,8 @@ class BurstFinder:
                 continue  # belongs to the next call
             taken.append(t)
             omega = float(np.angle(corr))
-            d = diffs[p][k0:k0 + BURST_SYMBOLS]
+            s = buf[k0 * SPS + p::SPS][:BURST_SYMBOLS + 1]
+            d = np.angle(s[1:] * np.conj(s[:-1]))
             if len(d) < BURST_SYMBOLS:
                 continue
             d = np.angle(np.exp(1j * (d - omega)))

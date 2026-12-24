@@ -18,11 +18,14 @@ contain no pulse start are skipped with numpy and the low-level (noise) estimato
 """
 from __future__ import annotations
 
+import ctypes
 import math
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import numpy as np
+
+from websdr import native
 
 from .constants import PD_MAX_GAP_MS, PD_MAX_GAP_RATIO, PD_MAX_PULSES, PD_MIN_GAP_MS, PD_MIN_PULSE_SAMPLES, PD_MIN_PULSES
 from .pulse_data import PulseData
@@ -58,6 +61,23 @@ FSK_MIN_RESTART_BURST_US = 7500
 FSK_CLASSIC, FSK_MINMAX, FSK_HYSTERESIS, FSK_MEDIAN = 0, 1, 2, 3
 FSK_ORDER_AUTO = (FSK_CLASSIC, FSK_MINMAX, FSK_HYSTERESIS, FSK_MEDIAN)
 _FSK_INIT, _FSK_FH, _FSK_FL, _FSK_ERROR = 0, 1, 2, 3
+
+
+class _Package(ctypes.Structure):
+    """``struct pkg`` of websdr/native/ism.c."""
+
+    _fields_ = [(f, ctypes.c_int64) for f in (
+        "state pulse_length max_pulse dc low high lead_in eop fsk_num fsk_retry pending_gap num offset start_ago end_ago ook_low ook_high f1 "
+        "span0 span1 cleared").split()] + [("pulse", ctypes.c_int64 * 4), ("gap", ctypes.c_int64 * 4)]
+
+
+class _Fsk(ctypes.Structure):
+    """``struct fsk`` of websdr/native/ism.c."""
+
+    _fields_ = [("plen", ctypes.c_int64), ("state", ctypes.c_int64), ("f1", ctypes.c_int64), ("f2", ctypes.c_int64),
+                ("vmax", ctypes.c_int64), ("vmin", ctypes.c_int64), ("skip", ctypes.c_int64), ("median", ctypes.c_int64 * 3),
+                ("median_count", ctypes.c_int64), ("num", ctypes.c_int64), ("offset", ctypes.c_int64), ("np", ctypes.c_int64),
+                ("ng", ctypes.c_int64), ("pulse", ctypes.c_int64 * (PD_MAX_PULSES + 2)), ("gap", ctypes.c_int64 * (PD_MAX_PULSES + 2))]
 
 
 def _td(a: int, b: int) -> int:
@@ -237,6 +257,9 @@ class PulseDetector:
         fixed = s.ook_fixed_high_level
         max_gap_samples = PD_MAX_GAP_MS * samples_per_ms
         min_gap_samples = PD_MIN_GAP_MS * samples_per_ms
+        lib = native.get("ism") if isinstance(am, np.ndarray) else None
+        if lib:
+            return s._package(lib, am, fm, length, samp_rate, sample_offset, pulses, span)
         fast = s.fast and s.am_np is not None
         am_np = s.am_np
 
@@ -417,6 +440,35 @@ class PulseDetector:
             s.fsk_pulse_num = fsk_pulse_num
             s.fsk_retry = fsk_retry
 
+    def _package(self, lib, am: np.ndarray, fm: np.ndarray, length: int, samp_rate: int, sample_offset: int, pulses: _Work, span: list) -> int:
+        """The loop of ``package`` in C."""
+        s, base = self, pulses.num
+        old = [a[base] if base < len(a) else -1 for a in (pulses.pulse, pulses.gap)]
+        cfg = (ctypes.c_int64 * 6)(s.ook_min_high_level, s.ook_high_low_ratio, s.ook_fixed_high_level, samp_rate // 1000,
+                                   s.fast and s.am_np is not None, sample_offset)
+        c = _Package(s.ook_state, s.pulse_length, s.max_pulse, s.data_counter, s.ook_low_estimate, s.ook_high_estimate, s.lead_in_counter,
+                     s.eop_on_spurious, s.fsk_pulse_num, s.fsk_retry, s.pending_gap, base, pulses.offset, pulses.start_ago, pulses.end_ago,
+                     pulses.ook_low_estimate, pulses.ook_high_estimate, pulses.fsk_f1_est, span[0], span[1], 0, (old[0], -1, -1, -1), (old[1], -1, -1, -1))
+        event = lib.ism_package(am.ctypes.data, fm.ctypes.data, length, cfg, ctypes.byref(c))
+        s.ook_state, s.pulse_length, s.max_pulse, s.data_counter = c.state, c.pulse_length, c.max_pulse, c.dc
+        s.ook_low_estimate, s.ook_high_estimate, s.lead_in_counter, s.eop_on_spurious = c.low, c.high, c.lead_in, c.eop
+        s.fsk_pulse_num, s.fsk_retry, s.pending_gap = c.fsk_num, c.fsk_retry, c.pending_gap
+        span[0], span[1] = c.span0, c.span1
+        if event == PULSE_DETECT_END:
+            s.buffer_started = 0
+        if c.cleared:
+            pulses.clear()
+            pulses.sample_rate = samp_rate
+        else:
+            for i in range(4):
+                if c.pulse[i] >= 0:
+                    pulses.set_pulse(base + i, c.pulse[i])
+                if c.gap[i] >= 0:
+                    pulses.set_gap(base + i, c.gap[i])
+        pulses.num, pulses.offset, pulses.start_ago, pulses.end_ago = c.num, c.offset, c.start_ago, c.end_ago
+        pulses.ook_low_estimate, pulses.ook_high_estimate, pulses.fsk_f1_est = c.ook_low, c.ook_high, c.f1
+        return event
+
 
 # =====================================================================================================================
 # FSK pulse detectors
@@ -575,7 +627,10 @@ class FskDetector:
     def feed(self, fm: list, start: int, n: int) -> None:
         """Process ``n`` FM samples from ``fm[start:]`` (state and partial pulses are kept)."""
         d = self.detector
-        if d == FSK_CLASSIC:
+        lib = native.get("ism") if isinstance(fm, np.ndarray) else None
+        if lib:
+            self._feed(lib, fm[start:start + n])
+        elif d == FSK_CLASSIC:
             self._classic(fm, start, n)
         elif d == FSK_MINMAX:
             self._minmax(fm, start, n, False, FSK_MINMAX_DECAY, False)
@@ -583,6 +638,21 @@ class FskDetector:
             self._minmax(fm, start, n, True, FSK_MINMAX_DECAY, False)
         else:
             self._minmax(fm, start, n, False, 0, True)
+
+    def _feed(self, lib, fm: np.ndarray) -> None:
+        """``feed`` in C."""
+        o, d = self.out, self.detector
+        c = _Fsk(self.fsk_pulse_length, self.fsk_state, self.fm_f1_est, self.fm_f2_est, self.var_test_max, self.var_test_min,
+                 self.skip_samples, tuple(self.median_samples), self.median_count, o.num, o.offset, len(o.pulse), len(o.gap))
+        c.pulse[:c.np], c.gap[:c.ng] = o.pulse, o.gap
+        if d == FSK_CLASSIC:
+            lib.ism_fsk_classic(fm.ctypes.data, len(fm), ctypes.byref(c))
+        else:
+            lib.ism_fsk_minmax(fm.ctypes.data, len(fm), d == FSK_HYSTERESIS, 0 if d == FSK_MEDIAN else FSK_MINMAX_DECAY, d == FSK_MEDIAN, ctypes.byref(c))
+        self.fsk_pulse_length, self.fsk_state, self.fm_f1_est, self.fm_f2_est = c.plen, c.state, c.f1, c.f2
+        self.var_test_max, self.var_test_min, self.skip_samples = c.vmax, c.vmin, c.skip
+        self.median_samples, self.median_count = list(c.median), c.median_count
+        o.num, o.offset, o.pulse, o.gap = c.num, c.offset, c.pulse[:c.np], c.gap[:c.ng]
 
     def package(self, fm: list, span: list, event: int, pulses: _Work, samp_rate: int) -> int:
         """``pulse_detect_fsk_package``: consume one envelope event and its carrier span. Returns 1 if a complete FSK
@@ -693,8 +763,12 @@ class Demodulator:
         """Process a whole buffer (``am``: low passed envelope ints, ``fm``: FM ints, equal length) and call the handler
         for every package. Flushes the partial package at the end. Returns the number of decoded events."""
         am_np = np.asarray(am)
-        am_l = am_np.tolist()
-        fm_l = np.asarray(fm).tolist() if fm is not None else [0] * len(am_l)
+        if native.get("ism"):                                # the C loops read arrays, the Python ones are faster on lists
+            am_l = np.ascontiguousarray(am_np, dtype=np.int32)
+            fm_l = np.ascontiguousarray(fm, dtype=np.int32) if fm is not None else np.zeros(len(am_l), dtype=np.int32)
+        else:
+            am_l = am_np.tolist()
+            fm_l = np.asarray(fm).tolist() if fm is not None else [0] * len(am_l)
         self.pd.am_np = am_np
         n = len(am_l)
         total = 0

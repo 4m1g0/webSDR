@@ -47,6 +47,7 @@ function onState(s) {
   const hw = s.hardware, ch = s.channel, st = s.stats;
   $('kind').textContent = hw.kind === 'synthetic' ? 'demo' : (hw.name || hw.kind); $('kind').classList.toggle('demo', hw.kind === 'synthetic');
   banner(s.error, true);
+  for (const o of $('rate').options) o.disabled = !!hw.rates && !hw.rates.includes(+o.value);     // --max-rate
   setIfIdle('rate', String(hw.sample_rate));
   const auto = hw.gain === null; $('gainAuto').checked = auto; $('gain').disabled = auto; $('gainV').textContent = auto ? 'auto' : hw.gain.toFixed(1) + ' dB';
   if (!auto && document.activeElement !== $('gain')) $('gain').value = hw.gain;

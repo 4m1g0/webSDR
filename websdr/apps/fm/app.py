@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import MAX_RATE, DeviceError, TuningRefused
 from ...share import StackedDevice
 from ..base import SdrApp
@@ -163,7 +164,7 @@ class FmApp(SdrApp):
         self.rec: Recording | None = None
         self.rewind_error: str | None = None
         self._jobs: asyncio.Semaphore | None = None
-        self.hw = {"center_hz": 100.0e6, "sample_rate": 2400000, "gain": None, "ppm": 0}
+        self.hw = {"center_hz": 100.0e6, "sample_rate": rates.pick(2400000, SAMPLE_RATES), "gain": None, "ppm": 0}
         self.clients: set[Client] = set()
         self._snapshot: tuple[Client, ...] = ()
         self.device = None
@@ -191,8 +192,8 @@ class FmApp(SdrApp):
             if center_hz:
                 self.hw["center_hz"] = float(center_hz)
             if sample_rate:
-                if int(sample_rate) not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if int(sample_rate) not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 self.hw["sample_rate"] = int(sample_rate)
             if gain is not ...:
                 self.hw["gain"] = gain
@@ -482,7 +483,7 @@ class FmApp(SdrApp):
         hw = self.hw
         dev = self.device
         return {"type": "state",
-                "hardware": {"center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
+                "hardware": {"rates": rates.under(SAMPLE_RATES), "center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"],
                              "ppm": hw["ppm"], "kind": getattr(dev, "kind", None) or "none",
                              "name": getattr(dev, "name", None) or ""},
                 "vfo": dict(c.vfo),
@@ -554,8 +555,8 @@ class FmApp(SdrApp):
             dev, hw = self.device, self.hw
             if "sample_rate" in msg and msg["sample_rate"] is not None:
                 rate = int(msg["sample_rate"])
-                if rate not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if rate not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 if rate != hw["sample_rate"]:
                     if dev is not None:
                         dev.set_sample_rate(rate)
@@ -587,8 +588,8 @@ class FmApp(SdrApp):
     async def _hardware(self, msg: dict) -> None:
         rate = int(msg.get("sample_rate") or self.hw["sample_rate"])
         if rate != self.hw["sample_rate"] and self._running and max(rate, self.hw["sample_rate"]) > WIDEST_SINGLE:
-            if rate not in SAMPLE_RATES:
-                raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+            if rate not in rates.under(SAMPLE_RATES):
+                raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
             cfg = {k: v for k, v in msg.items() if v is not None or k == "gain"}
             await self.deactivate()                          # another set of receivers: start again
             await self.activate(**{"center_hz": self.hw["center_hz"], **cfg})

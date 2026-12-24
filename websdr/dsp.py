@@ -5,11 +5,19 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import native
+
 _BLOCK = 24                              # input samples per matrix row, at least (small decimations share one row)
 
 
 def iq_from_u8(raw) -> np.ndarray:
     """Interleaved cu8 bytes (RTL-SDR) -> complex64, |x| <= ~1."""
+    lib = native.get("dsp")
+    if lib:
+        b = np.frombuffer(raw, dtype=np.uint8)
+        y = np.empty(len(b) // 2, dtype=np.complex64) if len(b) % 2 == 0 else np.empty(len(b), dtype=np.float32)
+        lib.dsp_u8(b.ctypes.data, len(b), y.ctypes.data)
+        return y.view(np.complex64)
     x = np.frombuffer(raw, dtype=np.uint8).astype(np.float32)
     x -= 127.5
     x /= 127.5
@@ -21,6 +29,35 @@ def iq_from_int(raw, dtype, full_scale: float) -> np.ndarray:
     x = np.frombuffer(raw, dtype=dtype).astype(np.float32)
     x /= full_scale
     return x.view(np.complex64)
+
+
+class NativeFir:
+    """The taps of a polyphase FIR as ``dsp_fir`` (native/dsp.c) wants them.  Stateless.
+
+    ``run(lib, buf, first, down, count)``: output j is ``sum_i taps[i] * u[first + j * down - i]``, where u is ``buf`` with ``up - 1`` zeros after
+    each sample; samples outside ``buf`` count as zeros.  ``buf`` is complex64 or float32, always of the same type.
+    """
+
+    def __init__(self, taps, up: int = 1) -> None:
+        self._h, self.up, self._t = np.asarray(taps, dtype=np.float32), int(up), {}
+
+    def _table(self, w: int) -> np.ndarray:
+        n = -(-len(self._h) // self.up)
+        n = -(-n * w // 16) * 16 // w
+        h = np.zeros(n * self.up, dtype=np.float32)
+        h[:len(self._h)] = self._h
+        self._t[w] = t = np.ascontiguousarray(np.repeat(h.reshape(n, self.up).T[:, ::-1], w, axis=1))
+        return t
+
+    def run(self, lib, buf: np.ndarray, first: int, down: int, count: int) -> np.ndarray:
+        w = 2 if buf.dtype == np.complex64 else 1
+        t = self._t.get(w)
+        if t is None:
+            t = self._table(w)
+        buf, y = np.ascontiguousarray(buf), np.empty(max(count, 0), dtype=buf.dtype)
+        if lib.dsp_fir(buf.ctypes.data, len(buf), w, t.ctypes.data, t.shape[1] // w, self.up, down, first, count, y.ctypes.data):
+            raise MemoryError
+        return y
 
 
 class FirDecimator:
@@ -46,10 +83,14 @@ class FirDecimator:
             g[2 * pos, 2 * (row * r + j)] = h[i[ok]]
             g[2 * pos + 1, 2 * (row * r + j) + 1] = h[i[ok]]
         self._g = g
+        self._native = NativeFir(h)
 
     def run(self, buf: np.ndarray, start: int, count: int) -> np.ndarray:
         if count <= 0:
             return np.zeros(0, dtype=np.complex64)
+        lib = native.get("dsp")
+        if lib:
+            return self._native.run(lib, np.asarray(buf, dtype=np.complex64), start, self.down, count)
         r, b, k = self._r, self._b, self._k
         rows = -(-count // r)
         a = start + (r - 1) * self.down + 1 - k * b

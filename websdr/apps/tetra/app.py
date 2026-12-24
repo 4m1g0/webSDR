@@ -6,9 +6,10 @@ import time
 
 from aiohttp import web
 
+from ... import rates
 from ...device import DeviceError
 
-from tetra_sdr.sources import DEFAULT_OFFSET, DEFAULT_RATE
+from tetra_sdr.sources import DEFAULT_OFFSET, DEFAULT_RATE, LOWER_RATES
 from tetra_sdr.web import server as tserver
 from tetra_sdr.web.hub import Hub
 
@@ -25,6 +26,8 @@ class TetraApp(SdrApp):
     def __init__(self, manager, demo: bool = False, retention_min: float = 30.0, **opts) -> None:
         super().__init__(manager, **opts)
         self.demo_default = demo
+        self.rate = rates.pick(DEFAULT_RATE, (*LOWER_RATES, DEFAULT_RATE))
+        self.offset = LOWER_RATES.get(self.rate, DEFAULT_OFFSET)
         self.retention_min = retention_min
         self.hub = Hub(carrier="", retention=retention_min * 60.0)
         self.worker = None
@@ -67,7 +70,7 @@ class TetraApp(SdrApp):
             if demo:
                 worker = tserver.DemoSource(hub, speed=1.0)
             else:
-                worker = tserver.RadioWorker(hub, freq_hz=freq * 1e6, gain=gain,
+                worker = tserver.RadioWorker(hub, freq_hz=freq * 1e6, gain=gain, rate=self.rate, offset=self.offset,
                                            ppm=int(ppm or 0) + (0 if pooled else slot.ppm),     # new_device adds it itself
                                            device=slot.index or 0,        # rtl_sdr -d <index> (the lease keeps rtl_tcp off it)
                                            sdr_device=self.manager.new_device(slot, self) if pooled else None)
@@ -82,7 +85,7 @@ class TetraApp(SdrApp):
         f = getattr(self, "_tune_hz", None)
         if f is None:
             return None
-        return f - DEFAULT_OFFSET, DEFAULT_RATE, 2 * abs(DEFAULT_OFFSET) + 50e3
+        return f - self.offset, self.rate, 2 * abs(self.offset) + 50e3
 
     def restart_cfg(self) -> dict:
         return dict(self._cfg)

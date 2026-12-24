@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from .. import rates
 from ..device import DeviceError
 from .base import SdrApp
 from .fm.dsp import NBINS, SpectrumAnalyzer
@@ -62,11 +63,13 @@ class DecoderApp(SdrApp):
     static_dir: Path
     default_center_hz = 100e6
     sample_rate = 1_024_000
+    lower_rates: tuple = ()                  # others it can work with, for --max-rate
     need_hz = 200e3
     default_gain: float | None = None
 
     def __init__(self, manager, **opts) -> None:
         super().__init__(manager, **opts)
+        self.sample_rate = rates.pick(self.sample_rate, (*self.lower_rates, self.sample_rate))
         self.hw = {"center_hz": float(self.default_center_hz), "gain": self.default_gain, "ppm": 0}
         self.clients: set[DecoderClient] = set()
         self.error: str | None = None

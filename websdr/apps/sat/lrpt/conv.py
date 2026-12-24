@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from websdr import native
+
 K = 7
 N_STATES = 64
 POLY1 = 0x4F
@@ -101,6 +103,7 @@ def _build_trellis():
 _O0, _O1 = _build_trellis()
 _P0 = np.arange(N_STATES) >> 1
 _E = np.array([[1 - 2 * ((oi >> 1) & 1), 1 - 2 * (oi & 1)] for oi in range(4)], dtype=np.float32)  # expected signs
+_SIGNS = np.concatenate([_E[_O0].T, _E[_O1].T]).astype(np.float32, order="C")  # the same by new state, for the C version
 
 
 def viterbi_batch(soft: np.ndarray) -> np.ndarray:
@@ -112,6 +115,10 @@ def viterbi_batch(soft: np.ndarray) -> np.ndarray:
     soft = np.asarray(soft, dtype=np.float32)
     B, n2 = soft.shape
     T = n2 // 2
+    if lib := native.get("lrpt"):
+        soft, out = np.ascontiguousarray(soft[:, :2 * T]), np.empty((B, T), dtype=np.uint8)
+        if lib.lrpt_viterbi(soft.ctypes.data, B, T, _SIGNS.ctypes.data, out.ctypes.data) == 0:
+            return out
     s1 = soft[:, 0:2 * T:2]
     s2 = soft[:, 1:2 * T:2]
     # branch metric (correlation) for the four possible output pairs: (T, B, 4)

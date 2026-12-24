@@ -19,11 +19,13 @@ from typing import Iterable, Optional
 
 import numpy as np
 
+from websdr import native
+
 from . import baseband
 from .constants import FSK_DEMOD_MIN_VAL
 from .pulse_data import PulseData
 from .pulse_detect import Demodulator, FSK_ORDER_AUTO, FSK_CLASSIC, FSK_MINMAX, FSK_HYSTERESIS, FSK_MEDIAN
-from .pulse_slicer import SLICERS
+from .pulse_slicer import SLICERS, Train
 from .registry import Device, get_devices
 
 __all__ = ["Runner", "decode_pulses", "decode_iq", "iq_to_cu8", "FSK_MODES"]
@@ -62,6 +64,13 @@ class Runner:
     def run_package(self, pd: PulseData, fsk: bool) -> int:
         """``run_ook_demods`` / ``run_fsk_demods``: slice ``pd`` for every matching device, lowest priority first,
         stop at the first priority that produced a message. Returns the number of decoded messages."""
+        pd.train = Train(pd) if native.get("ism") else None
+        try:
+            return self._run_package(pd, fsk)
+        finally:
+            pd.train = None
+
+    def _run_package(self, pd: PulseData, fsk: bool) -> int:
         p_events = 0
         for priority in self.priorities:
             if p_events:

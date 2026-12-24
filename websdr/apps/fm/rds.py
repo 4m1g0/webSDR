@@ -25,6 +25,9 @@ from collections import deque
 import numpy as np
 from scipy import signal
 
+from ... import native
+from ...dsp import NativeFir
+
 SUBCARRIER_HZ = 57000.0
 BIT_RATE = 1187.5
 POLY = 0x5B9                       # x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1
@@ -192,6 +195,7 @@ class RdsDecoder:
         self.sps = self.fs_b / BIT_RATE
         h1 = _lowpass(self.mpx_rate, 2600.0, self.fs_b - 3000.0, 55.0)
         self._h1 = h1.astype(np.float32)[::-1].copy()
+        self._fir1 = NativeFir(h1)
         self._h2 = _lowpass(self.fs_b, 2300.0, 3800.0, 55.0)
         # bins of the frequency estimator search band
         df = self.fs_b / self.FE_FFT
@@ -318,13 +322,18 @@ class RdsDecoder:
     # ------------------------------------------------------------------ front end
     def _front(self, x: np.ndarray) -> np.ndarray:
         n = len(x)
-        rot = self._rot_cache.get(n)
-        if rot is None:
-            if len(self._rot_cache) > 16:
-                self._rot_cache.clear()
-            rot = np.exp(-1j * self._w_mix * np.arange(n, dtype=np.float64)).astype(np.complex64)
-            self._rot_cache[n] = rot
-        xm = (x * rot) * np.complex64(cmath.exp(-1j * self._mix_ph))
+        lib = native.get("dsp")
+        if lib:
+            x, xm = np.ascontiguousarray(x, dtype=np.float32), np.empty(n, dtype=np.complex64)
+            lib.dsp_mix_real(x.ctypes.data, n, -self._mix_ph, -self._w_mix, xm.ctypes.data)
+        else:
+            rot = self._rot_cache.get(n)
+            if rot is None:
+                if len(self._rot_cache) > 16:
+                    self._rot_cache.clear()
+                rot = np.exp(-1j * self._w_mix * np.arange(n, dtype=np.float64)).astype(np.complex64)
+                self._rot_cache[n] = rot
+            xm = (x * rot) * np.complex64(cmath.exp(-1j * self._mix_ph))
         self._mix_ph = (self._mix_ph - self._w_mix * n) % (2.0 * math.pi)
         buf = np.concatenate((self._tail, xm)) if len(self._tail) else xm
         nt, dd = len(self._h1), self.decim
@@ -332,8 +341,11 @@ class RdsDecoder:
         if nout <= 0:
             self._tail = buf
             return np.zeros(0, dtype=np.complex64)
-        win = np.lib.stride_tricks.sliding_window_view(buf, nt)[: (nout - 1) * dd + 1: dd]
-        y = (win @ self._h1).astype(np.complex64)
+        if lib:
+            y = self._fir1.run(lib, buf, nt - 1, dd, nout)
+        else:
+            win = np.lib.stride_tricks.sliding_window_view(buf, nt)[: (nout - 1) * dd + 1: dd]
+            y = (win @ self._h1).astype(np.complex64)
         self._tail = buf[nout * dd:]
         y, self._zi2 = signal.lfilter(self._h2, 1.0, y, zi=self._zi2)
         return y.astype(np.complex64, copy=False)
@@ -415,24 +427,31 @@ class RdsDecoder:
         th, fr = self._th, self._fr
         kp, ki = 0.07, 0.0025
         hard = np.empty(len(y), dtype=np.uint8)
-        cos, sin, hyp = math.cos, math.sin, math.hypot
-        for i, c in enumerate(y.tolist()):
-            cc, ss = cos(th), sin(th)
-            zr = c.real * cc + c.imag * ss
-            zi = c.imag * cc - c.real * ss
-            mag = hyp(zr, zi) + 1e-20
-            if zr > 0:
-                e = zi / mag
-                hard[i] = 1
-            else:
-                e = -zi / mag
-                hard[i] = 0
-            fr += ki * e
-            if fr > 0.3:
-                fr = 0.3
-            elif fr < -0.3:
-                fr = -0.3
-            th += fr + kp * e
+        lib = native.get("dsp")
+        if lib:
+            st = np.array([th, fr])
+            y = np.ascontiguousarray(y, dtype=np.complex64)
+            lib.dsp_costas(y.ctypes.data, len(y), st.ctypes.data, hard.ctypes.data)
+            th, fr = st.tolist()
+        else:
+            cos, sin, hyp = math.cos, math.sin, math.hypot
+            for i, c in enumerate(y.tolist()):
+                cc, ss = cos(th), sin(th)
+                zr = c.real * cc + c.imag * ss
+                zi = c.imag * cc - c.real * ss
+                mag = hyp(zr, zi) + 1e-20
+                if zr > 0:
+                    e = zi / mag
+                    hard[i] = 1
+                else:
+                    e = -zi / mag
+                    hard[i] = 0
+                fr += ki * e
+                if fr > 0.3:
+                    fr = 0.3
+                elif fr < -0.3:
+                    fr = -0.3
+                th += fr + kp * e
         self._th, self._fr = th % (2.0 * math.pi), fr
         prev = np.concatenate((np.array([self._last_hard], dtype=np.uint8), hard))
         self._last_hard = int(hard[-1])

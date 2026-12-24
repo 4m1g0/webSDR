@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from ... import rates
 from ...device import DeviceError
 from ..base import SdrApp
 from ..fm.dsp import NBINS, SpectrumAnalyzer
@@ -187,8 +188,8 @@ class IsmApp(SdrApp):
             if center_hz:
                 self.hw["center_hz"] = self.ch["freq_hz"] = float(center_hz)
             if sample_rate:
-                if int(sample_rate) not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if int(sample_rate) not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 self.hw["sample_rate"] = int(sample_rate)
             if gain is not ...:
                 self.hw["gain"] = gain
@@ -441,7 +442,7 @@ class IsmApp(SdrApp):
         now = time.time()
         recent = sum(1 for t in self._burst_times if now - t <= 60.0)
         return {"type": "state",
-                "hardware": {"center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"], "ppm": hw["ppm"],
+                "hardware": {"rates": rates.under(SAMPLE_RATES), "center_hz": hw["center_hz"], "sample_rate": hw["sample_rate"], "gain": hw["gain"], "ppm": hw["ppm"],
                              "kind": getattr(dev, "kind", None) or "none", "name": getattr(dev, "name", None) or ""},
                 "channel": {"freq_hz": self.ch["freq_hz"], "offset_hz": self.ch["freq_hz"] - hw["center_hz"],
                             "fs_ch": float(self._chf.fs_out) if self._chf else None},
@@ -471,8 +472,8 @@ class IsmApp(SdrApp):
             dev, hw = self.device, self.hw
             if msg.get("sample_rate") is not None:
                 rate = int(msg["sample_rate"])
-                if rate not in SAMPLE_RATES:
-                    raise ValueError(f"sample_rate must be one of {SAMPLE_RATES}")
+                if rate not in rates.under(SAMPLE_RATES):
+                    raise ValueError(f"sample_rate must be one of {rates.under(SAMPLE_RATES)}")
                 if rate != hw["sample_rate"]:
                     if dev is not None:
                         dev.set_sample_rate(rate)

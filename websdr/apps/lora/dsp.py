@@ -29,6 +29,8 @@ import numpy as np
 from scipy import fft as sfft
 from scipy import signal
 
+from ... import native
+from ...dsp import NativeFir
 from . import phy
 
 SF_RANGE = range(5, 13)
@@ -105,6 +107,7 @@ class ChannelFilter:
             self._h = signal.firwin(ntaps, 0.5 * (fp + fstop) / nyq, window=("kaiser", beta)).astype(np.float32)
             half = ntaps // 2
             self._H = int(math.ceil(half / self.up / self.down) + 1) * self.down
+        self._fir = None if self._h is None else NativeFir(self._h * self.up, self.up)
         self._pend = np.zeros(0, np.complex64)
         self._primed = False
 
@@ -112,6 +115,12 @@ class ChannelFilter:
         n = len(x)
         if self.offset_hz == 0.0 or n == 0:
             return x.astype(np.complex64, copy=False)
+        lib = native.get("dsp")
+        if lib:
+            x, y = np.ascontiguousarray(x), np.empty(n, np.complex64)
+            lib.dsp_mix(x.ctypes.data, n, -math.fmod(self._w * self._n, 2 * math.pi), -self._w, y.ctypes.data)
+            self._n += n
+            return y
         B = self._B
         nb = -(-n // B)
         pad = np.zeros(nb * B, np.complex64)
@@ -136,9 +145,12 @@ class ChannelFilter:
         if R <= 0:
             return np.zeros(0, np.complex64)
         buf = self._pend[:R + 2 * H]
-        y = signal.resample_poly(buf, self.up, self.down, window=self._h)
         a = (H * self.up) // D
-        out = y[a:a + (R * self.up) // D]
+        lib = native.get("dsp")
+        if lib:
+            out = self._fir.run(lib, buf, a * D + (len(self._h) - 1) // 2, D, (R * self.up) // D)
+        else:
+            out = signal.resample_poly(buf, self.up, self.down, window=self._h)[a:a + (R * self.up) // D]
         self._pend = self._pend[R:]
         return out.astype(np.complex64, copy=False)
 

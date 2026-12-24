@@ -19,6 +19,9 @@ from typing import Dict, List, Optional
 import numpy as np
 from scipy import signal
 
+from websdr import native
+from websdr.dsp import NativeFir
+
 SPS = 4
 BLOCK = 1024  # samples (256 symbols)
 
@@ -54,6 +57,8 @@ class StreamResampler:
         self.step = max(self.down, (8192 // self.down) * self.down)
         self._buf = np.zeros(0, dtype=np.complex64)
         self._first = True
+        self._half, big = half, max(self.up, self.down)
+        self._fir = None if self.identity else NativeFir(signal.firwin(2 * half + 1, 1.0 / big, window=("kaiser", 5.0)) * self.up, self.up)   # resample_poly's
 
     def feed(self, x: np.ndarray) -> np.ndarray:
         x = np.asarray(x, dtype=np.complex64)
@@ -68,10 +73,13 @@ class StreamResampler:
             if len(self._buf) < need:
                 break
             seg = self._buf[:need]
-            y = signal.resample_poly(seg, self.up, self.down)
             a = (lead * self.up) // self.down
             b = (self.step * self.up) // self.down
-            outs.append(y[a:a + b])
+            lib = native.get("dsp")
+            if lib:
+                outs.append(self._fir.run(lib, seg, a * self.down + self._half, self.down, b))
+            else:
+                outs.append(signal.resample_poly(seg, self.up, self.down)[a:a + b])
             if self._first:
                 self._buf = self._buf[self.step - ctx:]
                 self._first = False
@@ -153,6 +161,21 @@ class TimingSampler:
             self.period = min(max(self.period, SPS * 0.998), SPS * 1.002)
         return self._emit()
 
+    def feed_blocks(self, lib, y: np.ndarray, n0: int, nb: int):
+        """``feed`` of ``nb`` blocks in C."""
+        if len(self.buf) == 0:
+            self.b0 = n0
+        buf = self.buf = np.concatenate([self.buf, y])
+        room = int(len(buf) / (SPS * 0.998)) + 4
+        re, im = np.empty(room, dtype=np.float32), np.empty(room, dtype=np.float32)
+        st = np.array([self.pos or 0.0, self.period, self.pos is not None])
+        n = lib.lrpt_timing(buf.ctypes.data, self.b0, n0, nb, len(y) // nb, self.mode == "oqpsk", self.bias, self.alpha, self.beta,
+                            st.ctypes.data, re.ctypes.data, im.ctypes.data, room)
+        assert n >= 0
+        self.pos, self.period = float(st[0]), float(st[1])
+        self._drop()
+        return re[:n], im[:n]
+
     def _emit(self):
         extra = SPS // 2 if self.mode == "oqpsk" else 0
         last_ok = self.b0 + len(self.buf) - 1 - 2 - extra  # need floor(pos)+2 <= last sample
@@ -163,12 +186,15 @@ class TimingSampler:
         re = self._interp(pos).real
         im = self._interp(pos + extra).imag
         self.pos = float(self.pos + self.period * n)
-        keep_from = int(np.floor(self.pos)) - 2
-        drop = keep_from - self.b0
+        self._drop()
+        return re.astype(np.float32), im.astype(np.float32)
+
+    def _drop(self):
+        """Forget the samples that no later symbol needs."""
+        drop = int(np.floor(self.pos)) - 2 - self.b0
         if drop > 0:
             self.buf = self.buf[drop:]
             self.b0 += drop
-        return re.astype(np.float32), im.astype(np.float32)
 
     def _interp(self, pos: np.ndarray) -> np.ndarray:
         i0 = np.floor(pos).astype(np.int64)
@@ -195,7 +221,8 @@ class Frontend:
         self.acq_samples = acq_samples
         self.resampler = StreamResampler(self.fs, self.fs_work)
         self.mf = rrc_taps(rolloff)
-        self._mf_zi = np.zeros(len(self.mf) - 1, dtype=np.complex128)
+        self._mf_fir = NativeFir(self.mf)
+        self._mf_last = np.zeros(len(self.mf) - 1, dtype=np.complex64)       # the samples before the block
         self.all_modes = list(modes)
         self.modes = list(modes)
         self.samplers: Dict[str, TimingSampler] = {m: TimingSampler(m, self.mf) for m in self.modes}
@@ -217,7 +244,7 @@ class Frontend:
         self.modes = list(self.all_modes)
         for m in self.all_modes:
             self.samplers[m] = TimingSampler(m, self.mf)
-        self._mf_zi[:] = 0
+        self._mf_last = np.zeros(len(self.mf) - 1, dtype=np.complex64)
 
     # ----------------------------------------------------------------------------------------------------
     def feed(self, iq: np.ndarray) -> Dict[str, tuple]:
@@ -229,8 +256,14 @@ class Frontend:
         p = float(np.mean(x.real ** 2 + x.imag ** 2)) + 1e-20
         self._pow = p if self._pow is None else 0.9 * self._pow + 0.1 * p
         x = x / np.float32(np.sqrt(self._pow))
-        y, self._mf_zi = signal.lfilter(self.mf, 1.0, x.astype(np.complex128), zi=self._mf_zi)
-        y = y.astype(np.complex64)
+        past = len(self._mf_last)
+        x = np.concatenate((self._mf_last, x))
+        self._mf_last = x[len(x) - past:]
+        lib = native.get("dsp")
+        if lib:
+            y = self._mf_fir.run(lib, x, past, 1, len(x) - past)
+        else:
+            y = signal.lfilter(self.mf, 1.0, x.astype(np.complex128))[past:].astype(np.complex64)
         if not self.acquired:
             self._acq_buf.append(y)
             self._acq_len += len(y)
@@ -243,7 +276,15 @@ class Frontend:
             self.acquired = True
         y = np.concatenate([self._pending, y])
         nb = len(y) // BLOCK
-        for i in range(nb):
+        lib = native.get("lrpt") if nb else None
+        if lib:
+            d = self._track_blocks(lib, y[:nb * BLOCK], nb)
+            for m in self.modes:
+                re, im = self.samplers[m].feed_blocks(lib, d, self._n, nb)
+                out[m][0].append(re)
+                out[m][1].append(im)
+            self._n += nb * BLOCK
+        for i in range(0 if lib else nb):
             blk = y[i * BLOCK:(i + 1) * BLOCK]
             d = self._track(blk)
             for m in self.modes:
@@ -278,6 +319,15 @@ class Frontend:
         self.cfo_hz = f4 / 4.0
         self.omega = 2 * np.pi * self.cfo_hz / self.fs_work
         self.theta = 0.0
+
+    def _track_blocks(self, lib, y: np.ndarray, nb: int) -> np.ndarray:
+        """``_track`` of ``nb`` blocks in C."""
+        y, d = np.ascontiguousarray(y, dtype=np.complex64), np.empty(len(y), dtype=np.complex64)
+        st = np.array([self.theta, self.omega, self.lock_metric])
+        lib.lrpt_track(y.ctypes.data, nb, BLOCK, st.ctypes.data, self.kp, self.ki, d.ctypes.data)
+        self.theta, self.omega, self.lock_metric = st.tolist()
+        self.cfo_hz = self.omega * self.fs_work / (2 * np.pi)
+        return d
 
     def _track(self, blk: np.ndarray) -> np.ndarray:
         n = np.arange(len(blk), dtype=np.float64)

@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ... import native
 from .modes import VALID_DF, decode_frame, msg_bits
 
 FS = 2_000_000
@@ -25,6 +26,7 @@ PRE = 16                                   # preamble samples
 FRAME = PRE + 2 * 112                      # samples needed after a start (112 bits)
 _DF_OK = np.zeros(32, bool)
 _DF_OK[list(VALID_DF)] = True
+_DF_MASK = sum(1 << d for d in VALID_DF)
 _BITIDX = 2 * np.arange(112)
 _W5 = np.array([16, 8, 4, 2, 1])
 
@@ -87,11 +89,17 @@ class ModeSDemod:
         if hi_h <= self._h:
             self._iq = x
             return []
-        m = np.abs(x)
+        lib = native.get("adsb")
+        if lib:
+            x = np.ascontiguousarray(x)
+            m, mid = np.empty(L, np.float32), np.zeros(L, np.float32)
+            lib.adsb_mag(x.ctypes.data, L, m.ctypes.data)
+            lib.adsb_half(x.ctypes.data, L - HIST - AHEAD, _HALF.ctypes.data, mid.ctypes.data + 4 * HIST)
+        else:
+            m, mid = np.abs(x), np.zeros(L, np.float32)
+            mid[HIST:L - AHEAD] = np.abs(_interpolate(x))
         noise = float(np.median(m[::7]))
         self.noise = noise if not self.noise else 0.9 * self.noise + 0.1 * noise
-        mid = np.zeros(L, np.float32)
-        mid[HIST:L - AHEAD] = np.abs(_interpolate(x))
         out = self._detect(m, self._p - base, hi_p - base, base, False)
         out += self._detect(mid, self._h - base, hi_h - base, base, True)
         out.sort(key=lambda c: (c.start, c.half))
@@ -105,13 +113,19 @@ class ModeSDemod:
         n = hi - lo
         if n <= 0:
             return []
+        floor = 4.0 * self.min_snr * max(self.noise, 1e-6)
+        lib = native.get("adsb")
+        if lib:
+            st = np.empty(n // 2 + 1, np.int64)
+            st = st[:lib.adsb_find(m.ctypes.data + 4 * lo, n, floor, _DF_MASK, st.ctypes.data)] + lo
+            return self._read(m, st, m[st] + m[st + 2] + m[st + 7] + m[st + 9], base, half)
         p = [m[lo + k:lo + k + n] for k in range(16)]
         c = (p[0] > p[1]) & (p[1] < p[2]) & (p[2] > p[3]) & (p[3] < p[0]) & (p[4] < p[0]) & (p[5] < p[0]) & (p[6] < p[0]) \
             & (p[7] > p[8]) & (p[8] < p[9]) & (p[9] > p[6])
         s4 = p[0] + p[2] + p[7] + p[9]
         high = s4 * (1.0 / 6.0)
         c &= (p[4] < high) & (p[5] < high) & (p[11] < high) & (p[12] < high) & (p[13] < high) & (p[14] < high)
-        c &= s4 > (4.0 * self.min_snr * max(self.noise, 1e-6))
+        c &= s4 > floor
         st = np.nonzero(c)[0]
         if not len(st):
             return []
@@ -119,8 +133,10 @@ class ModeSDemod:
         i0 = st[:, None] + PRE + _BITIDX[None, :5]       # DF prefilter from the first five bits
         df = ((m[i0] > m[i0 + 1]).astype(np.int64) * _W5).sum(axis=1)
         keep = _DF_OK[df]
-        s4 = s4[st - lo][keep]
-        st = st[keep]
+        return self._read(m, st[keep], s4[st - lo][keep], base, half)
+
+    def _read(self, m: np.ndarray, st: np.ndarray, s4: np.ndarray, base: int, half: bool) -> list[Candidate]:
+        """The bits after the preambles at ``st``, whose pulses add up to ``s4``."""
         if not len(st):
             return []
         self.preambles += len(st)

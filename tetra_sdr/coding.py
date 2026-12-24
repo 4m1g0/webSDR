@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from websdr import native
+
 from ._rm3014_data import G_ROWS
 
 # --------------------------------------------------------------------------- scrambler
@@ -29,6 +31,10 @@ def scrambler_sequence(init: int, length: int) -> np.ndarray:
 
 
 def scramble(bits: np.ndarray, init: int) -> np.ndarray:
+    if (lib := native.get("tetra")) and bits.dtype == np.uint8:
+        x, out = np.ascontiguousarray(bits), np.empty(len(bits), dtype=np.uint8)
+        lib.tetra_scramble(x.ctypes.data, len(x), init & 0xFFFFFFFF, out.ctypes.data)
+        return out
     return bits ^ scrambler_sequence(init, len(bits))
 
 
@@ -174,7 +180,7 @@ def crc16_append(bits: np.ndarray) -> np.ndarray:
 _G = np.array([[int(c) for c in row] for row in G_ROWS], dtype=np.uint8)
 _INFO = ((np.arange(1 << 14)[:, None] >> np.arange(13, -1, -1)[None, :]) & 1).astype(np.uint8)
 _CODEWORDS = (_INFO @ _G) & 1
-_CW_INT = (_CODEWORDS.astype(np.uint32) << np.arange(29, -1, -1, dtype=np.uint32)[None, :]).sum(axis=1)
+_CW_INT = (_CODEWORDS.astype(np.uint32) << np.arange(29, -1, -1, dtype=np.uint32)[None, :]).sum(axis=1).astype(np.uint32)
 _POP16 = np.array([bin(i).count("1") for i in range(1 << 16)], dtype=np.uint8)
 
 
@@ -185,6 +191,10 @@ def rm3014_encode(info: np.ndarray) -> np.ndarray:
 def rm3014_decode(bits: np.ndarray, max_errors: int = 3) -> tuple[np.ndarray, bool]:
     """Nearest-codeword decode of 30 bits -> 14 info bits; ok if within max_errors."""
     rx = int((bits.astype(np.uint32) << np.arange(29, -1, -1, dtype=np.uint32)).sum())
+    if lib := native.get("tetra"):
+        d = np.empty(1, dtype=np.int32)
+        best = lib.tetra_nearest(_CW_INT.ctypes.data, len(_CW_INT), rx, d.ctypes.data)
+        return _INFO[best].copy(), int(d[0]) <= max_errors
     x = _CW_INT ^ np.uint32(rx)
     dist = _POP16[x & 0xFFFF] + _POP16[x >> 16]
     best = int(dist.argmin())
@@ -199,6 +209,12 @@ def decode_punctured(type5: np.ndarray, scr_init: int, a: int, tail_adjusted_typ
     `type5` holds K5 bits; the type-1 payload has `tail_adjusted_type1_len` bits (without CRC/tail).
     Returns (type-1 bits, crc_ok, ber%).
     """
+    if lib := native.get("tetra"):
+        n = len(type5)
+        x, body, d = np.ascontiguousarray(type5, dtype=np.uint8), np.empty(tail_adjusted_type1_len + 16, dtype=np.uint8), np.empty(1, dtype=np.int32)
+        ok = lib.tetra_decode(x.ctypes.data, n, scr_init & 0xFFFFFFFF, a, _OUT.ctypes.data, len(body), body.ctypes.data, d.ctypes.data)
+        if ok >= 0:                     # of the 8/3 n bits of the mother code all but n are erased, see viterbi_decode
+            return body[:tail_adjusted_type1_len], bool(ok), max(0, int(d[0]) - (n * 8 // 3 - n)) / n * 100.0
     t4 = scramble(type5, scr_init)
     t3 = deinterleave(t4, a)
     soft = depuncture_2_3(t3)

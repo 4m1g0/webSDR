@@ -106,6 +106,7 @@ function onState(m) {
   if (!active($('fStop'))) $('fStop').value = fmtMHz(r.stop_hz, 3);
   const rq = String(Math.round(r.requested_bin_hz));
   if (!active($('binSel'))) { if (![...$('binSel').options].some(o => o.value === rq)) $('binSel').add(new Option(fmtBin(+rq), rq)); $('binSel').value = rq; }
+  for (const o of $('rateSel').options) o.disabled = !!hw.rates && !hw.rates.includes(+o.value);     // --max-rate
   if (!active($('rateSel'))) $('rateSel').value = String(p.sample_rate);
   if (!active($('dwell'))) $('dwell').value = p.dwell_ms;
   if (!active($('settle'))) $('settle').value = p.settle_ms;

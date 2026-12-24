@@ -21,7 +21,8 @@ import numpy as np
 from scipy import fft as sfft
 from scipy import signal
 
-from ...dsp import FirDecimator
+from ... import native
+from ...dsp import FirDecimator, NativeFir
 from .rds import RdsDecoder
 
 AUDIO_RATE = 48000
@@ -69,6 +70,7 @@ class Resampler:
         self.hist = -(-hist // self.down) * self.down
         self._start = self.up * self.hist // self.down
         self._buf: np.ndarray | None = None
+        self._native = NativeFir(self.h, self.up)
         self._fast: FirDecimator | None = None        # complex input, plain decimation
         self.delay = (len(self.h) - 1) / 2 / self.up  # group delay, input samples
 
@@ -87,6 +89,10 @@ class Resampler:
         if self._fast is not None:
             self._buf = buf[n:]
             return self._fast.run(buf, self.hist, n // self.down)
+        lib = native.get("dsp")
+        if lib:
+            self._buf = buf[n:]
+            return self._native.run(lib, buf[: self.hist + n], self.up * self.hist, self.down, self.up * n // self.down)
         y = signal.upfirdn(self.h, buf[: self.hist + n], self.up, self.down)
         out = y[self._start: self._start + self.up * n // self.down]
         self._buf = buf[n:]
@@ -264,6 +270,13 @@ class Demodulator:
         iq = np.asarray(iq, dtype=np.complex64)
         if self.offset_hz == 0.0:
             return iq
+        lib = native.get("dsp")
+        if lib:
+            iq, out = np.ascontiguousarray(iq), np.empty(n, dtype=np.complex64)
+            w = -2.0 * math.pi * self.offset_hz / self.sample_rate
+            lib.dsp_mix(iq.ctypes.data, n, self._phase, w, out.ctypes.data)
+            self._phase = (self._phase + w * n) % (2.0 * math.pi)
+            return out
         key = (n, self.offset_hz, self.sample_rate)
         if self._rot is None or self._rot[0] != key:
             w = -2.0 * math.pi * self.offset_hz / self.sample_rate
@@ -275,6 +288,12 @@ class Demodulator:
         return out
 
     def _discriminator(self, y: np.ndarray, full_scale_hz: float) -> np.ndarray:
+        lib = native.get("dsp")
+        if lib:
+            y, prev, out = np.ascontiguousarray(y, dtype=np.complex64), np.array([self._prev], dtype=np.complex64), np.empty(len(y), dtype=np.float32)
+            lib.dsp_fm(y.ctypes.data, len(y), prev.ctypes.data, self._fs1 / (2.0 * math.pi * full_scale_hz), out.ctypes.data)
+            self._prev = prev[0]
+            return out
         yy = np.concatenate((np.array([self._prev], dtype=np.complex64), y))
         self._prev = yy[-1]
         d = np.angle(yy[1:] * np.conj(yy[:-1]))
@@ -388,13 +407,20 @@ class Demodulator:
             self.rds.process(comp)
         n = len(comp)
         # --- pilot tracking: mix 19 kHz down, narrow low-pass, phase estimate
-        idx = self._n1 + np.arange(n, dtype=np.float64)
-        psi = 2.0 * math.pi * ((idx * PILOT_HZ / self._fs1) % 1.0)
-        zp = self._rs_pilot.process(comp * np.exp(-1j * psi).astype(np.complex64))
+        lib = native.get("dsp")
+        if lib:
+            w, psi0 = 2.0 * math.pi * PILOT_HZ / self._fs1, 2.0 * math.pi * ((self._n1 * PILOT_HZ / self._fs1) % 1.0)
+            z = np.empty(n, dtype=np.complex64)
+            lib.dsp_mix_real(comp.ctypes.data, n, -psi0, -w, z.ctypes.data)
+        else:
+            idx = self._n1 + np.arange(n, dtype=np.float64)
+            psi = 2.0 * math.pi * ((idx * PILOT_HZ / self._fs1) % 1.0)
+            z = comp * np.exp(-1j * psi).astype(np.complex64)
+        zp = self._rs_pilot.process(z)
         if len(zp):
             amp = 2.0 * float(np.abs(zp).mean())
             self._pilot_amp = amp if self._pilot_amp == 0 else 0.7 * self._pilot_amp + 0.3 * amp
-        phi = np.zeros(n)
+        tt = pp = np.zeros(1)
         if len(zp):
             t = (self._kp + np.arange(len(zp))) * self._mp - self._rs_pilot.delay
             ph = np.angle(zp)
@@ -407,13 +433,16 @@ class Demodulator:
                 tt, pp = t, ph
             self._pilot_last = (float(t[-1]), float(ph[-1]))
             self._kp += len(zp)
-            phi = np.interp(idx, tt, pp)
         elif self._pilot_last:
-            phi = np.full(n, self._pilot_last[1])
-        carrier = (-2.0 * np.sin(2.0 * (psi + phi))).astype(np.float32)
+            pp = np.array([self._pilot_last[1]])
+        if lib:
+            tt, pp, sub = np.asarray(tt - self._n1, dtype=np.float64), np.asarray(pp, dtype=np.float64), np.empty(n, dtype=np.float32)
+            lib.dsp_stereo(comp.ctypes.data, n, psi0, w, tt.ctypes.data, pp.ctypes.data, len(tt), sub.ctypes.data)
+        else:
+            sub = comp * (-2.0 * np.sin(2.0 * (psi + np.interp(idx, tt, pp)))).astype(np.float32)
         self._n1 += n
         mono = self._rs_mono.process(comp)
-        diff = self._rs_diff.process(comp * carrier)
+        diff = self._rs_diff.process(sub)
         # --- stereo decision with hysteresis, cross-faded
         if self.stereo:
             self.stereo = self._pilot_amp > 0.02

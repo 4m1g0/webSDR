@@ -14,6 +14,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.fft import idctn, dctn
 
+from websdr import native
+
 MCU_PER_PACKET = 14
 
 STD_QUANT = np.array([
@@ -87,6 +89,7 @@ def _lookup(codes):
 
 _AC_SYM, _AC_LEN = _lookup(AC_CODES)
 _DC_SYM, _DC_LEN = _lookup(DC_CODES)
+_TABLES = [np.array(t, dtype=np.int32) for t in (_DC_SYM, _DC_LEN, _AC_SYM, _AC_LEN)]  # for the C version
 
 
 def quant_table(q: int) -> np.ndarray:
@@ -104,6 +107,11 @@ def _extend(cat: int, v: int) -> int:
 
 def decode_coefficients(data: bytes, n_mcu: int = MCU_PER_PACKET):
     """Huffman-decode up to ``n_mcu`` MCUs.  Returns (zigzag coefficient array (m, 64) int, bits_used, error flag)."""
+    if lib := native.get("lrpt"):
+        z, used = np.empty((n_mcu, 64), dtype=np.int64), np.zeros(2, dtype=np.int64)
+        raw = np.frombuffer(data, dtype=np.uint8)
+        m = lib.lrpt_huffman(raw.ctypes.data, len(raw), n_mcu, *(t.ctypes.data for t in _TABLES), z.ctypes.data, used.ctypes.data)
+        return z[:m], int(used[0]), bool(used[1])
     nb = len(data) * 8
     val = int.from_bytes(data, "big")
 

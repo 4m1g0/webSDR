@@ -10,6 +10,15 @@ from aiohttp import web
 
 from tetra_sdr.web.server import LOOPBACK, prepare_binding
 
+from . import rates
+
+
+def _rate(text: str) -> int:
+    try:
+        return rates.parse(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a sample rate such as 1.024M ({e})")
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="websdr", description="Multi-app web SDR for RTL-SDR, HackRF One/Pro and ADALM-Pluto (FM, TETRA, ...)")
@@ -31,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
         q.add_argument("--soapy", action="append", default=[], metavar="ARGS",
                        help="SoapySDR device string that discovery cannot find, e.g. driver=remote,remote=tcp://192.168.1.20 (repeatable)")
         q.add_argument("--no-share", action="store_true", help="one application per receiver, even when several would fit in its bandwidth")
+        q.add_argument("--max-rate", type=_rate, default=None, metavar="RATE",
+                       help="highest sample rate the apps may use, e.g. 1.024M, for a small computer (default: no limit)")
         q.add_argument("--no-scan", action="store_true", help="do not enumerate radios (rtl_test, hackrf_info, iio_info) at startup")
         q.add_argument("--open-app", choices=["fm", "tetra", "lora", "sweep", "adsb", "aprs", "ism", "scanner", "sat", "tx", "ais", "dmr", "sonde", "antennas"], default=None, help="app to open in the browser")
     m = sub.add_parser("mcp", help="MCP server over stdin/stdout for AI assistants (uses the WebSDR that is running)",
@@ -125,6 +136,9 @@ def main(argv=None) -> int:
     from .settings import Settings, default_path
 
     apps: list = []
+    rates.limit = a.max_rate
+    if a.max_rate and a.max_rate < 2_000_000:
+        print("--max-rate: ADS-B always needs 2 MS/s and uses it when it is opened", file=sys.stderr, flush=True)
     demo = bool(a.demo or a.demo_devices is not None)
     if demo:
         def install(dev):

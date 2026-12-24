@@ -367,6 +367,7 @@ function fillSignal() {
 function fillHw() {
   const h = S.hw;
   if (document.activeElement !== $('hwCenter')) $('hwCenter').value = (h.center_hz / 1e6).toFixed(3);
+  for (const o of $('hwRate').options) o.disabled = !!h.rates && !h.rates.includes(+o.value);     // --max-rate
   if (document.activeElement !== $('hwRate')) $('hwRate').value = String(Math.round(h.sample_rate));
   if (document.activeElement !== $('hwPpm')) $('hwPpm').value = h.ppm || 0;
   const auto = h.gain == null || h.gain === 'auto';

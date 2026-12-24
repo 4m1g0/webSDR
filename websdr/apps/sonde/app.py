@@ -41,10 +41,12 @@ class SondeApp(DecoderApp):
     static_dir = Path(__file__).parent / "static"
     default_center_hz = SECTIONS["middle"]
     sample_rate = 2_400_000
+    lower_rates = (1_024_000, 1_920_000)     # they see less of each section
     need_hz = 2_100_000
 
     def __init__(self, manager, **opts) -> None:
         super().__init__(manager, **opts)
+        self.need_hz = min(self.need_hz, 0.875 * self.sample_rate)
         self.rx: Receiver | None = None
         self.auto = True
         self.manual: float | None = None
@@ -137,7 +139,7 @@ class SondeApp(DecoderApp):
         self.manual = freq
         if freq is not None and not (self.rx and self.rx.inside(freq) and self._running):
             near = min(SECTIONS.values(), key=lambda c: abs(c - freq))
-            await self.set_hardware(center_hz=near if abs(near - freq) < 1.1e6 else freq + 105e3)      # not on the DC spike
+            await self.set_hardware(center_hz=near if abs(near - freq) < min(1.1e6, 0.45 * self.sample_rate) else freq + 105e3)      # not on the DC spike
         else:
             with self.dsp_lock:
                 if self.rx:

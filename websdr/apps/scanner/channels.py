@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 
+from ... import rates
 from .presets import DEFAULT_PRESETS, PRESET_IDS, preset_channels, presets_info
 
 MODES = ("nfm", "am", "wfm", "usb", "lsb")
@@ -165,7 +166,7 @@ def clean_config(update: dict, base: dict | None = None) -> dict:
         cfg["close_db"] = cfg["open_db"]
     if "sample_rate" in u:
         v = int(_num(u, "sample_rate", 250000, 3200000, cfg["sample_rate"]))
-        cfg["sample_rate"] = v
+        cfg["sample_rate"] = rates.pick(v, (1024000, 1920000, 2048000, 2400000))
     if "gain" in u:
         cfg["gain"] = None if u["gain"] in (None, "", "auto") else _num(u, "gain", 0, 60, None)
     if "ppm" in u:

@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 
+from .... import native
 from ...fm.dsp import Resampler, lowpass_taps
 from .base import Decoder, Event
 
@@ -50,7 +51,11 @@ class LrptPlugin(Decoder):
     def feed(self, iq: np.ndarray) -> list[Event]:
         n = len(iq)
         w = -2.0 * math.pi * self.offset_hz / self.sample_rate
-        mixed = np.asarray(iq, np.complex64) * np.exp(1j * (self._phase + w * np.arange(n))).astype(np.complex64)
+        if lib := native.get("lrpt"):
+            x, mixed = np.ascontiguousarray(iq, dtype=np.complex64), np.empty(n, dtype=np.complex64)
+            lib.lrpt_mix(x.ctypes.data, n, self._phase, w, mixed.ctypes.data)
+        else:
+            mixed = np.asarray(iq, np.complex64) * np.exp(1j * (self._phase + w * np.arange(n))).astype(np.complex64)
         self._phase = (self._phase + w * n) % (2 * math.pi)
         y = self.rs.process(mixed)
         if len(y) == 0:

@@ -104,6 +104,7 @@ function fillControls() {
   document.querySelectorAll('#bwSeg button').forEach(b => { b.disabled = !!S.multi && b.dataset.bw !== '125000'; });
   $('freqIn').disabled = !!S.multi;
   if (act !== $('hwCenter')) $('hwCenter').value = fmtMHz(S.hw.center_hz, 4);
+  for (const o of $('hwRate').options) o.disabled = !!S.hw.rates && !S.hw.rates.includes(+o.value);     // --max-rate
   if (act !== $('hwRate')) $('hwRate').value = String(S.hw.sample_rate);
   if (act !== $('hwPpm')) $('hwPpm').value = S.hw.ppm;
   const auto = S.hw.gain == null;

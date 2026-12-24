@@ -10,7 +10,7 @@ from websdr.device import DeviceManager
 class StubWorker:
     started = []
 
-    def __init__(self, hub, *, freq_hz, gain, ppm, device, sdr_device=None):
+    def __init__(self, hub, *, freq_hz, gain, ppm, device, sdr_device=None, rate=None, offset=None):
         self.device, self.freq_hz = device, freq_hz
         self.alive = False
         self.error = None
