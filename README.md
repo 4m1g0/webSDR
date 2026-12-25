@@ -4,6 +4,8 @@ Multi-application web SDR for RTL-SDR dongles, HackRF One / Pro and ADALM-Pluto.
 the top menu switches between applications and only one of them uses the dongle at a time. Besides FM and TETRA it
 includes LoRa, a spectrum analyzer, ADS-B, APRS and 433 MHz sensor decoding.
 
+![A LoRaWAN packet: its place in the spectrum, its chirps with the value of each symbol, and what it says](docs/img/lora-packet.png)
+
 * **FM**: listen to stations (WFM, NFM and AM) with a spectrum and waterfall like SDR#/SDR++, click or wheel tuning,
   markers and audio streamed to the browser over the network.
 * **TETRA**: TETRA decoder (TMO/DMO) with call audio, per-channel buffers and rewind (see below), and a **Transcript** tab with what was said on each call (Whisper, `docs/tetra-transcript.md`).
